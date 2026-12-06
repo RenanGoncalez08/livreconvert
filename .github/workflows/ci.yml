@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, py${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint (ruff)
+        run: ruff check src tests
+
+      - name: Testes (pytest)
+        run: pytest -q
+
+  test-libreoffice:
+    name: test LibreOffice (ubuntu-latest, py3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instalar LibreOffice (Writer)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Testes que precisam do LibreOffice
+        run: pytest -q -m needs_libreoffice
+
+  docker:
+    name: build e smoke test da imagem
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build da imagem (sem push)
+        run: docker build -t livreconvert:ci .
+
+      - name: Subir o container (mesmas restrições do docker-compose)
+        run: |
+          docker run -d --name livreconvert-smoke \
+            -p 8000:8000 \
+            --read-only \
+            --tmpfs /tmp \
+            --tmpfs /home/app \
+            -e LIVRECONVERT_MAX_MB=100 \
+            livreconvert:ci
+
+      - name: Aguardar /api/health (com retentativas)
+        run: |
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/health; then
+              ok=1
+              echo
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ok" != "1" ]; then
+            echo "Health check falhou. Logs do container:"
+            docker logs livreconvert-smoke || true
+            exit 1
+          fi
+
+      - name: Remover o container
+        if: always()
+        run: docker rm -f livreconvert-smoke || true

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LivreConvert</title>
+  <meta name="description" content="Ferramentas de PDF e imagem livres, privadas e no seu computador.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <a class="skip" href="#main">Pular para o conteúdo</a>
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="LivreConvert, página inicial">
+      <img src="favicon.svg" alt="" width="34" height="34">
+      <span class="brand-name">Livre<b>Convert</b></span>
+    </a>
+    <button type="button" id="theme-toggle" class="icon-btn" aria-label="Alternar tema"></button>
+  </header>
+  <main id="main" tabindex="-1">
+    <noscript><p class="notice">O LivreConvert precisa de JavaScript para funcionar.</p></noscript>
+    <div id="app"></div>
+  </main>
+  <footer class="footer">
+    <p>Open source · MIT · seus arquivos não são armazenados ·
+      <a href="https://github.com/RenanGoncalez08/livreconvert" target="_blank" rel="noopener noreferrer">GitHub</a></p>
+  </footer>
+  <div id="live" class="sr-only" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

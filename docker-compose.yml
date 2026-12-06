@@ -1,0 +1,15 @@
+services:
+  livreconvert:
+    build: .
+    image: livreconvert:latest
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/app
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      LIVRECONVERT_MAX_MB: "100"

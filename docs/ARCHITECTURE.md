@@ -80,6 +80,57 @@ puro servido pela própria API (sem etapa de build). Tudo roda localmente: nenhu
 - Limite de upload configurável (`LIVRECONVERT_MAX_MB`, padrão 100).
 - Serve o frontend em `/` a partir de `api/static/`.
 
+#### Endpoints (todos `POST`, `multipart/form-data`; campo de arquivo `file` ou `files` repetido)
+
+| Endpoint | Arquivos | Campos | Saída |
+|---|---|---|---|
+| `/api/pdf/merge` | `files` (≥2 PDF) | — | `merged.pdf` |
+| `/api/pdf/split` | `file` | `mode` (each/ranges), `ranges` | zip |
+| `/api/pdf/extract` | `file` | `pages` | pdf |
+| `/api/pdf/delete` | `file` | `pages` | pdf |
+| `/api/pdf/rotate` | `file` | `angle`, `pages` | pdf |
+| `/api/pdf/reorder` | `file` | `order` | pdf |
+| `/api/pdf/compress` | `file` | `level` | pdf |
+| `/api/pdf/repair` | `file` | — | pdf |
+| `/api/pdf/protect` | `file` | `password`, `allow_print`, `allow_copy` | pdf |
+| `/api/pdf/unlock` | `file` | `password` | pdf |
+| `/api/pdf/watermark` | `file` | `text`, `font_size`, `opacity`, `angle`, `color`, `pages` | pdf |
+| `/api/pdf/page-numbers` | `file` | `position`, `start`, `fmt`, `font_size`, `pages` | pdf |
+| `/api/pdf/to-images` | `file` | `fmt`, `dpi`, `pages` | imagem única ou zip |
+| `/api/pdf/to-text` | `file` | — | `.txt` |
+| `/api/pdf/to-docx` | `file` | — | `.docx` (LibreOffice) |
+| `/api/pdf/info` | `file` | `password` | JSON |
+| `/api/images/to-pdf` | `files` (≥1 imagem) | `page_size`, `margin` | pdf |
+| `/api/image/convert` | `files` | `target_fmt`, `quality` | arquivo único ou zip |
+| `/api/image/resize` | `files` | `width`, `height`, `percent` | arquivo único ou zip |
+| `/api/image/compress` | `files` | `quality` | arquivo único ou zip |
+| `/api/image/rotate` | `files` | `angle` | arquivo único ou zip |
+| `/api/office/to-pdf` | `files` | — | pdf único ou zip (LibreOffice) |
+
+Regra geral: **1 arquivo de saída → devolve o arquivo; vários → `.zip`**. Nome no
+`Content-Disposition` derivado do nome enviado (ex.: `relatorio_comprimido.pdf`).
+
+#### `GET /api/health` → `{"status": "ok", "version": "0.1.0", "libreoffice": bool}`
+
+#### `GET /api/tools` → catálogo que o frontend usa para montar as telas sozinho
+```json
+[{
+  "id": "pdf-compress", "group": "pdf", "name": "Comprimir PDF",
+  "description": "Reduz o tamanho do PDF mantendo a qualidade.",
+  "icon": "compress", "endpoint": "/api/pdf/compress",
+  "accept": [".pdf"], "file_field": "file", "multiple": false, "min_files": 1,
+  "requires": null,
+  "options": [
+    {"name": "level", "type": "select", "label": "Nível", "default": "medium",
+     "choices": [{"value": "low", "label": "Baixa"}, {"value": "medium", "label": "Recomendada"},
+                 {"value": "high", "label": "Extrema"}]}
+  ]
+}]
+```
+Tipos de opção: `select`, `text`, `password`, `number` (`min`, `max`, `step`), `checkbox`, `color`.
+`requires: "libreoffice"` marca ferramentas que dependem do LibreOffice (o frontend as mostra
+desabilitadas se `/api/health` disser `libreoffice: false`). Grupos: `pdf`, `convert`, `image`, `security`.
+
 ### `cli.py`
 - `livreconvert merge a.pdf b.pdf -o out.pdf`, `livreconvert compress in.pdf -l high -o out.pdf`, etc.
 
