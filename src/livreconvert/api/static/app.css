@@ -198,3 +198,8 @@ table.kv table.kv { margin: 0; }
   .file { flex-wrap: wrap; }
   .tool-head .ico { width: 46px; height: 46px; }
 }
+
+/* desktop */
+.savemsg { margin: .75rem 0 0; font-size: .9rem; word-break: break-all; opacity: .85; }
+.savemsg:empty { display: none; }
+body.is-desktop .footer { opacity: .7; }

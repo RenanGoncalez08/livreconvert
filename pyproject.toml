@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "livreconvert"
 version = "0.1.0"
-description = "Conversor de arquivos open source e auto-hospedável (PDF, imagens, Office) — alternativa livre a sites como iLovePDF."
+description = "App de desktop open source para converter arquivos (PDF, imagens, Office) — alternativa livre a sites como iLovePDF."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -23,9 +23,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.4"]
+desktop = ["pywebview>=5.0"]
+build = ["pywebview>=5.0", "pyinstaller>=6.0"]
 
 [project.scripts]
 livreconvert = "livreconvert.cli:main"
+
+[project.gui-scripts]
+livreconvert-app = "livreconvert.desktop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/livreconvert"]

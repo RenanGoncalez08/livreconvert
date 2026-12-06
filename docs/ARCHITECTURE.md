@@ -138,5 +138,15 @@ desabilitadas se `/api/health` disser `libreoffice: false`). Grupos: `pdf`, `con
 Página única: grade de ferramentas → tela da ferramenta (arrastar e soltar, reordenar arquivos,
 opções, botão processar, download). PT-BR, responsivo, modo escuro, sem dependências externas/CDN.
 
+## Seção 3b — app de desktop (`desktop.py`)
+O produto principal é um **aplicativo de desktop**, não um site. `livreconvert-app` (ou o executável
+gerado pelo PyInstaller) sobe a API FastAPI num thread em `127.0.0.1` numa porta livre aleatória e abre
+uma janela nativa com **pywebview** (WebView2 no Windows, WebKit no macOS, GTK/Qt no Linux) apontando para
+ela. Nada é exposto na rede. Downloads passam por uma ponte JS → Python (`window.pywebview.api.save_file`)
+que abre o diálogo nativo "Salvar como"; no navegador comum o frontend continua usando download normal.
+O modo servidor (`livreconvert serve`, Docker) continua existindo como opção secundária.
+Empacotamento: `packaging/livreconvert.spec` (PyInstaller, inclui `api/static`), workflow
+`release.yml` gera binários Windows/macOS/Linux ao criar uma tag `v*`.
+
 ## Seção 4 — entrega
 Dockerfile (com LibreOffice), docker-compose, GitHub Actions (ruff + pytest), README completo.

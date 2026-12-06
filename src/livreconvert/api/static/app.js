@@ -484,16 +484,39 @@ function renderTool(tool) {
       h('div', { class: 'stat' }, h('span', { text: files.length > 1 ? 'Tamanho enviado' : 'Antes' }), h('b', { text: fmtSize(before) })),
       h('div', { class: 'stat' }, h('span', { text: 'Depois' }), h('b', { text: fmtSize(after) })),
     ];
-    if (before > 0 && after < before) {
+    // "Redução" só faz sentido quando a saída tem o mesmo tipo da entrada (comprimir etc.);
+    // PDF -> texto/zip ou juntar vários arquivos não é compressão.
+    const extOf = (n) => (/\.([^.]+)$/.exec(n || '') || [, ''])[1].toLowerCase();
+    const sameKind = files.length === 1 && extOf(files[0].name) === extOf(fname);
+    if (sameKind && before > 0 && after < before) {
       const pct = Math.round((1 - after / before) * 100);
       stats.push(h('div', { class: 'stat good' }, h('span', { text: 'Redução' }), h('b', { text: `${pct}%` })));
     }
-    const dl = h('a', { class: 'btn', href: resultUrl, download: fname, text: 'Baixar arquivo' });
+    const saveMsg = h('p', { class: 'savemsg', role: 'status' });
+    let dl;
+    if (isDesktop()) {
+      dl = h('button', { class: 'btn', type: 'button', text: 'Baixar arquivo' });
+      dl.addEventListener('click', async () => {
+        dl.disabled = true;
+        saveMsg.textContent = 'Salvando…';
+        try {
+          const r = await saveBlob(fname, blob, (pct) => { saveMsg.textContent = `Salvando… ${pct}%`; });
+          if (r && r.saved) saveMsg.textContent = `Salvo em ${r.path}`;
+          else if (r && r.error) saveMsg.textContent = `Erro ao salvar: ${r.error}`;
+          else saveMsg.textContent = 'Salvamento cancelado.';
+        } catch (e) {
+          saveMsg.textContent = `Erro ao salvar: ${e && e.message ? e.message : e}`;
+        } finally { dl.disabled = false; }
+      });
+    } else {
+      dl = h('a', { class: 'btn', href: resultUrl, download: fname, text: 'Baixar arquivo' });
+    }
     out.replaceChildren(h('section', { class: 'panel result' },
       h('h2', {}, icon('check'), 'Pronto!'),
       h('p', { class: 'resname', text: fname }),
       h('div', { class: 'stats' }, ...stats),
-      h('div', { class: 'actions' }, dl, h('button', { class: 'btn ghost', type: 'button', text: 'Processar outro', onclick: reset }))));
+      h('div', { class: 'actions' }, dl, h('button', { class: 'btn ghost', type: 'button', text: 'Processar outro', onclick: reset })),
+      saveMsg));
     out.querySelector('.result svg').style.cssText = 'width:22px;height:22px';
     announce('Processamento concluído. Arquivo pronto para baixar.');
     dl.focus();
@@ -507,6 +530,49 @@ function renderTool(tool) {
     out.querySelector('.result svg').style.cssText = 'width:22px;height:22px';
     announce('Processamento concluído.');
   }
+}
+
+// --- integração desktop (pywebview) ---
+function isDesktop() { return !!(window.pywebview && window.pywebview.api && window.pywebview.api.save_file); }
+function markDesktop() { document.body.classList.toggle('is-desktop', isDesktop()); }
+window.addEventListener('pywebviewready', markDesktop);
+markDesktop();
+// links externos abrem no navegador do sistema (não dentro da janela do app)
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="http"]');
+  if (a && isDesktop() && window.pywebview.api.open_url) {
+    e.preventDefault();
+    window.pywebview.api.open_url(a.href);
+  }
+});
+
+// Salva em pedaços (base64 de ~1,5 MB por chamada) para não montar uma string gigante em memória.
+const SAVE_CHUNK = 1536 * 1024;
+async function saveBlob(name, blob, onProgress) {
+  const api = window.pywebview.api;
+  if (!api.save_begin) return api.save_file(name, await blobToBase64(blob));
+  const begin = await api.save_begin(name);
+  if (!begin || !begin.ok) return { saved: false, path: null, error: begin && begin.error };
+  try {
+    for (let off = 0; off < blob.size; off += SAVE_CHUNK) {
+      const r = await api.save_chunk(begin.token, await blobToBase64(blob.slice(off, off + SAVE_CHUNK)));
+      if (!r || !r.ok) return { saved: false, path: null, error: (r && r.error) || 'Falha ao gravar o arquivo.' };
+      onProgress(Math.min(100, Math.round(((off + SAVE_CHUNK) / blob.size) * 100)));
+    }
+  } catch (e) {
+    await api.save_end(begin.token, true).catch(() => {});
+    throw e;
+  }
+  return api.save_end(begin.token);
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => { const u = String(fr.result); resolve(u.slice(u.indexOf(',') + 1)); };
+    fr.onerror = () => reject(fr.error || new Error('Falha ao ler o arquivo'));
+    fr.readAsDataURL(blob);
+  });
 }
 
 function extFromType(t) {
