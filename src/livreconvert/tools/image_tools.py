@@ -104,7 +104,7 @@ def _load(data: bytes) -> tuple[Image.Image, str]:
     except InvalidInputError:
         raise
     except Exception as exc:  # Pillow lança tipos variados para dados corrompidos
-        raise InvalidInputError(f"imagem inválida ou corrompida: {exc}") from exc
+        raise InvalidInputError("Imagem inválida ou corrompida.") from exc
     if img is None:
         raise InvalidInputError("imagem inválida ou corrompida")
     pil_fmt = _SOURCE_ALIASES.get(src_fmt, src_fmt)
