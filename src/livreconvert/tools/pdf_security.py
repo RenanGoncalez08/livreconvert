@@ -23,10 +23,12 @@ def protect_pdf(
     senha de dono aleatória (descartada): usar a mesma senha nas duas funções faria os
     leitores ignorarem as restrições de impressão/cópia.
     """
-    if not user_password:
+    if not isinstance(user_password, str) or not user_password:
         raise InvalidInputError("Informe uma senha para proteger o PDF.")
     if owner_password is not None and not owner_password:
         owner_password = None
+    if "\0" in user_password or (owner_password and "\0" in owner_password):
+        raise InvalidInputError("A senha não pode conter o caractere nulo.")
     owner = owner_password or secrets.token_urlsafe(24)
     permissions = pikepdf.Permissions(
         accessibility=True,

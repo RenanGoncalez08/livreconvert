@@ -90,7 +90,7 @@ def split_pdf(
                 with _subset(src, [i]) as part:
                     results.append((f"page_{i + 1:03d}.pdf", save_pdf(part)))
             return results
-        if not ranges or not ranges.strip():
+        if not isinstance(ranges, str) or not ranges.strip():
             raise InvalidInputError("Informe os intervalos para dividir (ex.: 1-3,4-5).")
         groups = [g.strip() for g in ranges.split(",")]
         if any(not g for g in groups):
@@ -105,7 +105,7 @@ def split_pdf(
 
 def extract_pages(data: bytes, spec: str) -> bytes:
     """Novo PDF só com as páginas de ``spec``, na ordem em que aparecem no spec."""
-    if spec is None or not spec.strip():
+    if not isinstance(spec, str) or not spec.strip():
         raise InvalidInputError("Informe as páginas a extrair (ex.: 1-3,5).")
     with open_pdf(data) as src:
         indices = parse_page_spec(spec, len(src.pages))
@@ -115,7 +115,7 @@ def extract_pages(data: bytes, spec: str) -> bytes:
 
 def delete_pages(data: bytes, spec: str) -> bytes:
     """Remove as páginas de ``spec``. Erro se isso apagaria o documento inteiro."""
-    if spec is None or not spec.strip():
+    if not isinstance(spec, str) or not spec.strip():
         raise InvalidInputError("Informe as páginas a apagar (ex.: 2,4-6).")
     with open_pdf(data) as src:
         total = len(src.pages)
@@ -144,7 +144,7 @@ def rotate_pdf(data: bytes, angle: int, spec: str | None = None) -> bytes:
 
 def reorder_pages(data: bytes, order: str) -> bytes:
     """Reordena páginas. ``order`` (ex.: ``"3,1,2"``) deve citar cada página exatamente uma vez."""
-    if order is None or not order.strip():
+    if not isinstance(order, str) or not order.strip():
         raise InvalidInputError("Informe a nova ordem das páginas (ex.: 3,1,2).")
     with open_pdf(data) as src:
         total = len(src.pages)

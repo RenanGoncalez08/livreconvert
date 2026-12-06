@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 
 import pikepdf
-from PIL import Image
 from pikepdf import Name, PdfImage
+from PIL import Image
 
 from livreconvert.core.errors import InvalidInputError
 from livreconvert.core.pdfio import open_pdf, save_pdf
@@ -82,10 +83,9 @@ def compress_pdf(data: bytes, level: str = "medium") -> bytes:
             if obj.objgen in seen or obj.objgen in masks:
                 continue
             seen.add(obj.objgen)
-            try:
+            # uma imagem ruim nunca derruba a compressão
+            with contextlib.suppress(Exception):
                 _recompress_image(obj, max_side, quality)
-            except Exception:  # noqa: BLE001 - uma imagem ruim nunca derruba a compressão
-                continue
         out = save_pdf(
             pdf,
             compress_streams=True,

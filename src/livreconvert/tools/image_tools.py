@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import warnings
 
 from PIL import Image, ImageOps
 
@@ -25,6 +26,9 @@ _PIL_FORMATS = {
 # Formatos que podem ser gravados (saída). "MPO" (JPEG de câmera) é regravado como JPEG.
 _WRITABLE = {"JPEG", "PNG", "WEBP", "BMP", "GIF", "TIFF"}
 _SOURCE_ALIASES = {"MPO": "JPEG"}
+
+# Limite de pixels aceito na entrada e na saída (evita estourar memória / bombas de descompressão).
+MAX_PIXELS = 50_000_000
 
 _WHITE = (255, 255, 255)
 _WHITE_TRANSPARENT = (255, 255, 255, 0)
@@ -87,10 +91,18 @@ def _load(data: bytes) -> tuple[Image.Image, str]:
     if not data:
         raise InvalidInputError("arquivo de imagem vazio")
     try:
-        with Image.open(io.BytesIO(data)) as src:
-            src_fmt = src.format or ""
-            src.load()
-            img = ImageOps.exif_transpose(src)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data)) as src:
+                src_fmt = src.format or ""
+                if src.width * src.height > MAX_PIXELS:
+                    raise InvalidInputError(
+                        f"imagem grande demais (máximo de {MAX_PIXELS // 1_000_000} milhões de pixels)"
+                    )
+                src.load()
+                img = ImageOps.exif_transpose(src)
+    except InvalidInputError:
+        raise
     except Exception as exc:  # Pillow lança tipos variados para dados corrompidos
         raise InvalidInputError(f"imagem inválida ou corrompida: {exc}") from exc
     if img is None:
@@ -161,6 +173,8 @@ def resize_image(
         for name, value in (("largura", width), ("altura", height)):
             if value is not None and (not _is_number(value) or value <= 0):
                 raise InvalidInputError(f"{name} deve ser um número positivo")
+        if (width or 0) > MAX_PIXELS or (height or 0) > MAX_PIXELS:
+            raise InvalidInputError("largura/altura grande demais")
         if width is not None and height is not None:
             new_w, new_h = round(width), round(height)
         elif width is not None:
@@ -170,6 +184,10 @@ def resize_image(
             new_h = round(height)
             new_w = max(1, round(src_w * height / src_h)) if keep_aspect else src_w
 
+    if new_w * new_h > MAX_PIXELS:
+        raise InvalidInputError(
+            f"tamanho de saída grande demais (máximo de {MAX_PIXELS // 1_000_000} milhões de pixels)"
+        )
     resized = img.resize((max(1, new_w), max(1, new_h)), Image.Resampling.LANCZOS)
     return _encode(_prepare(resized, pil_fmt), pil_fmt, 90)
 

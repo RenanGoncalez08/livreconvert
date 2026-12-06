@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import warnings
 
 import pypdf
 import pypdfium2
@@ -14,6 +15,7 @@ from reportlab.pdfgen import canvas
 from ..core.errors import InvalidInputError
 from ..core.pages import parse_page_spec
 from ..core.pdfio import open_pdf
+from .image_tools import MAX_PIXELS
 
 _IMAGE_FORMATS = {"png": ("PNG", "png"), "jpg": ("JPEG", "jpg"), "jpeg": ("JPEG", "jpg")}
 _PAGE_SIZES = {"a4": A4, "letter": letter}
@@ -45,12 +47,22 @@ def pdf_to_images(
     with open_pdf(data, password) as pdf:
         indices = parse_page_spec(spec, len(pdf.pages))
 
-    doc = pypdfium2.PdfDocument(data, password=password or None)
+    try:
+        doc = pypdfium2.PdfDocument(data, password=password or None)
+    except pypdfium2.PdfiumError as exc:
+        raise InvalidInputError("Não foi possível abrir o PDF para renderizar.") from exc
     try:
         out: list[tuple[str, bytes]] = []
         for index in indices:
             page = doc[index]
             try:
+                pw, ph = page.get_size()
+                scale = dpi / 72
+                if pw * scale * ph * scale > MAX_PIXELS:
+                    raise InvalidInputError(
+                        f"Página {index + 1} gera imagem grande demais com {dpi} dpi; "
+                        "reduza o DPI."
+                    )
                 img = page.render(scale=dpi / 72).to_pil()
             finally:
                 page.close()
@@ -70,9 +82,18 @@ def pdf_to_images(
 def _load_image(index: int, data: bytes) -> Image.Image:
     """Abre uma imagem, aplica EXIF e converte para RGB (fundo branco onde há transparência)."""
     try:
-        with Image.open(io.BytesIO(data)) as raw:
-            img = ImageOps.exif_transpose(raw)
-            img.load()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data)) as raw:
+                if raw.width * raw.height > MAX_PIXELS:
+                    raise InvalidInputError(
+                        f"Imagem {index} grande demais "
+                        f"(máximo de {MAX_PIXELS // 1_000_000} milhões de pixels)."
+                    )
+                img = ImageOps.exif_transpose(raw)
+                img.load()
+    except InvalidInputError:
+        raise
     except Exception as exc:  # Pillow levanta tipos variados para dados inválidos
         raise InvalidInputError(f"Imagem {index} inválida ou não suportada.") from exc
 

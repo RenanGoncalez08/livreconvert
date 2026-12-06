@@ -85,7 +85,7 @@ def test_watermark_mixed_page_sizes():
 
 def test_page_numbers_position_as_seen_on_rotated_page():
     out = add_page_numbers(_blank_pdf((595, 842), 90), position="top-left", fmt="MMMM")
-    (w, h), (x0, y0, x1, y1) = _ink_bbox(out)
+    (w, h), (x0, y0, _x1, _y1) = _ink_bbox(out)
     assert x0 < w / 4 and y0 < h / 4  # canto superior esquerdo como o usuário vê
 
 

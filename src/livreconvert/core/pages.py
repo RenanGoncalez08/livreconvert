@@ -15,6 +15,8 @@ def parse_page_spec(spec: str | None, total: int) -> list[int]:
     """
     if total < 1:
         raise InvalidInputError("Documento sem páginas.")
+    if spec is not None and not isinstance(spec, str):
+        raise InvalidInputError("Intervalo de páginas deve ser um texto (ex.: 1-3,5).")
     if spec is None or not spec.strip():
         return list(range(total))
 
