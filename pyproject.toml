@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "livreconvert"
+version = "0.1.0"
+description = "Conversor de arquivos open source e auto-hospedável (PDF, imagens, Office) — alternativa livre a sites como iLovePDF."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.27",
+  "python-multipart>=0.0.9",
+  "pypdf>=4.0",
+  "pikepdf>=8.0",
+  "pypdfium2>=4.20",
+  "Pillow>=10.0",
+  "reportlab>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.4"]
+
+[project.scripts]
+livreconvert = "livreconvert.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/livreconvert"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+  "regression: teste que trava um bug já corrigido (nunca remover)",
+  "needs_libreoffice: precisa do LibreOffice instalado (soffice)",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
