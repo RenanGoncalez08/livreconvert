@@ -150,3 +150,80 @@ Empacotamento: `packaging/livreconvert.spec` (PyInstaller, inclui `api/static`),
 
 ## Seção 4 — entrega
 Dockerfile (com LibreOffice), docker-compose, GitHub Actions (ruff + pytest), README completo.
+
+## Seção 5 — compressão de PDF v2 (`compress_pdf` mais eficiente)
+
+Objetivo: arquivos menores **e** menos perda visível. A assinatura pública não muda:
+`compress_pdf(data, level="medium") -> bytes`, level ∈ {low, medium, high}, nunca maior que a entrada.
+Todos os módulos abaixo são puros (bytes/objetos pikepdf em memória), sem rede, sem disco, e só
+lançam exceções de `core.errors` (ou devolvem "não mexi").
+
+### Parâmetros por nível (`pdf_optimize._LEVELS`, dataclass `Level`)
+
+| level | target_dpi | downsample se dpi efetivo > | min_ssim | faixa de qualidade JPEG | bitonal (G4) |
+|---|---|---|---|---|---|
+| low (máx. qualidade) | 300 | 450 | 0.985 | 60–95 | não |
+| medium (recomendado) | 150 | 225 | 0.965 | 40–92 | sim |
+| high (menor arquivo) | 100 | 150 | 0.94 | 25–85 | sim |
+
+### `core/pdf_placement.py` (Agente A)
+- `image_display_sizes(pdf: pikepdf.Pdf) -> dict[tuple[int,int], tuple[float,float]]`
+  — para cada XObject de imagem (chave = `objgen`), o **maior** tamanho em que ele é desenhado em
+  alguma página, em pontos (1/72"), `(largura, altura)`. Percorre o content stream de cada página
+  (`pikepdf.parse_content_stream`), mantendo a CTM com `q`/`Q`/`cm`; em `Do` de imagem a caixa
+  desenhada é a imagem do quadrado unitário pela CTM: largura = hypot(a, b), altura = hypot(c, d).
+  Recursivo em Form XObjects (aplica `/Matrix`, protege contra ciclos e profundidade > 20), e
+  também nas aparências de anotações (`/AP /N`). Imagens nunca encontradas não aparecem no dict.
+  Content stream ilegível em uma página → ignora aquela página (não lança).
+- `effective_dpi(px_w, px_h, size_pt) -> float` — min(px_w / (w/72), px_h / (h/72)), robusto a
+  tamanho zero/negativo (devolve `inf`).
+
+### `tools/_image_codec.py` (Agente B)
+- `ssim(a: PIL.Image, b: PIL.Image) -> float` — SSIM na luminância (numpy, janela gaussiana 11/1.5
+  ou equivalente via convolução separável), imagens reduzidas para no máx. 512 px no lado maior antes
+  de medir (era 768; bug 020). Mesmo tamanho exigido (redimensiona `b` para o tamanho de `a` se diferir).
+- `encode_jpeg_adaptive(img, min_ssim, q_min, q_max) -> tuple[bytes, int]` — busca binária na
+  qualidade (≤ 4 medições + 1 de q_max só se a primeira falhar; candidatos em JPEG baseline e
+  decodificados em escala reduzida; só o vencedor é codificado com optimize/progressive) pela **menor** qualidade com SSIM(img, decodificado) ≥ min_ssim;
+  JPEG `optimize=True, progressive=True`, subsampling 4:2:0 (4:4:4 se q ≥ 90). Devolve (bytes, q).
+  Aceita modos L, RGB e CMYK.
+- `is_bitonal(img) -> bool` — imagem cuja ≥ 99,5 % dos pixels de luminância é < 48 ou > 207 e sem
+  cor (saturação desprezível). Imagens < 200×200 → False.
+- `encode_g4(img) -> bytes | None` — converte para 1 bit (limiar 128) e devolve o fluxo CCITT G4
+  cru (sem cabeçalho TIFF) pronto para `/CCITTFaxDecode` com `K=-1, Columns=w, Rows=h, BlackIs1=false`.
+  Implementação: Pillow TIFF `compression="group4"` com uma única faixa (RowsPerStrip = altura) e
+  extração dos bytes pela tag StripOffsets/StripByteCounts. Falha → None.
+- `encode_flate_lossless(img) -> bytes` — zlib nível 9 dos pixels crus (para SMasks).
+
+### `tools/_pdf_cleanup.py` (Agente C)
+- `dedupe_streams(pdf) -> int` — encontra streams idênticos (mesmo dicionário sem `/Length` + mesmos
+  bytes crus; hash sha256) e reaponta toda referência indireta para o canônico (percorre dicionários
+  e arrays, inclusive objetos diretos aninhados, de todos os objetos e do trailer). Devolve quantos
+  foram removidos. Os duplicados ficam órfãos e o qpdf os descarta ao salvar.
+- `strip_junk(pdf) -> None` — remove `/Thumb` das páginas e `/PieceInfo` de páginas, Form XObjects
+  e do catálogo. Não remove XMP, estrutura, formulários, links nem anexos.
+
+### `tools/pdf_optimize.py` (integração — Agente E, depois de A/B/C)
+Para cada imagem (sem `/ImageMask`, sem `/Decode` não trivial, não usada como máscara):
+1. Decodifica com `PdfImage(...).as_pil_image()` (P → RGB, LA/RGBA → separa alfa).
+2. **Escala pelo DPI efetivo** (A): se a imagem aparece e o dpi efetivo > limite do nível, reduz para
+   `target_dpi` (LANCZOS). Se não aparece em lugar nenhum, só reduz se o lado maior > 3000 px (para 3000).
+3. **Bitonal** (medium/high, B): `is_bitonal` → `/CCITTFaxDecode` 1 bit. Senão:
+4. **JPEG adaptativo** (B) em L/RGB/CMYK (CMYK com `/Decode [1 0 1 0 1 0 1 0]` se o Pillow gravar
+   invertido — **verificar renderizando com pdfium**). Imagens já DCT só são recodificadas se o
+   resultado ficar ≥ 10 % menor (evita perda dupla por quase nada).
+5. **SMask**: o `/SMask` (stream) é reduzido na mesma escala e regravado sem perdas (Flate). `/Mask`
+   como array (color key) → pula a imagem. `/Mask` stream → mantém como está.
+6. Substitui só se o novo stream (incluindo SMask) for menor; nunca derruba o processo por causa de
+   uma imagem ruim.
+Depois: `dedupe_streams`, `strip_junk`, salva com object streams e Flate nível 9 (ajustado via
+`pikepdf.settings` dentro do QPDF_LOCK e restaurado num `finally`). Imagens idênticas são processadas
+uma vez só.
+
+### `scripts/bench_compress.py` (Agente D)
+`python scripts/bench_compress.py --list arquivos.txt [--baseline caminho/baseline_optimize.py]
+[--levels low,medium,high] [--out dir] [--workers N]` — para cada PDF e nível: tamanho original,
+comprimido (novo e baseline), tempo, e **SSIM visual** (renderiza as primeiras 3 páginas a 72 dpi com
+pypdfium2 no original e no comprimido e mede `ssim`). Gera `report.csv` e um resumo no terminal
+(mediana de redução, mediana/mínimo de SSIM, por nível, novo vs baseline). Nunca grava nada perto dos
+arquivos de entrada; só em `--out`.

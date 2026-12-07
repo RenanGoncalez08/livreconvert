@@ -46,7 +46,7 @@ def zip_names(r) -> list[str]:
 
 def test_health(client):
     j = client.get("/api/health").json()
-    assert j["status"] == "ok" and j["version"] == "0.1.1" and isinstance(j["libreoffice"], bool)
+    assert j["status"] == "ok" and j["version"] == "0.2.0" and isinstance(j["libreoffice"], bool)
 
 
 def test_static_index_and_security_headers(client):

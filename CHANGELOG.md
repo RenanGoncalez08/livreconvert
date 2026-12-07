@@ -2,6 +2,25 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [0.2.0]
+
+### Melhorado
+- **Comprimir PDF muito mais eficiente.** Nos testes com 133 PDFs reais, a economia total foi +20% (nível baixo), +38% (recomendado) e +44% (extremo) em relação à 0.1.x, com qualidade visual igual ou melhor:
+  - imagens reduzidas pelo **DPI efetivo** em que aparecem na página (não mais por um tamanho fixo);
+  - qualidade JPEG escolhida **por imagem** medindo a semelhança visual (SSIM), em vez de um valor fixo;
+  - imagens com **transparência**, **CMYK** e paleta agora também são comprimidas;
+  - scans em preto e branco viram **CCITT G4** (1 bit) nos níveis recomendado e extremo;
+  - imagens e fontes **duplicadas** são unificadas; miniaturas e dados privados de editores (`/PieceInfo`) removidos;
+  - codificação em paralelo (até 4 threads).
+- Rótulos dos níveis: "Baixa compressão (máx. qualidade)", "Recomendada", "Extrema (menor arquivo)".
+
+### Corrigido
+- Bugs 014–020 encontrados na revisão da nova compressão (ver `docs/BUGS.md`).
+
+### Adicionado
+- `scripts/bench_compress.py`: benchmark de tamanho, tempo e SSIM visual contra uma versão de referência.
+- Dependência `numpy`.
+
 ## [0.1.1]
 
 ### Corrigido
