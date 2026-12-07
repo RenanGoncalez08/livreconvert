@@ -110,7 +110,7 @@ puro servido pela própria API (sem etapa de build). Tudo roda localmente: nenhu
 Regra geral: **1 arquivo de saída → devolve o arquivo; vários → `.zip`**. Nome no
 `Content-Disposition` derivado do nome enviado (ex.: `relatorio_comprimido.pdf`).
 
-#### `GET /api/health` → `{"status": "ok", "version": "0.1.0", "libreoffice": bool}`
+#### `GET /api/health` → `{"status": "ok", "version": "0.1.1", "libreoffice": bool}`
 
 #### `GET /api/tools` → catálogo que o frontend usa para montar as telas sozinho
 ```json

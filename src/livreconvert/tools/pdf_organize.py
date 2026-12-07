@@ -7,6 +7,7 @@ import re
 import pikepdf
 
 from livreconvert.core.errors import InvalidInputError, PasswordError
+from livreconvert.core.locks import with_qpdf_lock
 from livreconvert.core.pages import parse_page_spec
 from livreconvert.core.pdfio import open_pdf, save_pdf
 
@@ -31,6 +32,7 @@ def _page_size(page: pikepdf.Page) -> tuple[float, float]:
     return (round(width, 2), round(height, 2))
 
 
+@with_qpdf_lock
 def get_info(data: bytes, password: str = "") -> dict:
     """Devolve ``{"pages", "encrypted", "page_sizes", "metadata"}``.
 
@@ -52,6 +54,7 @@ def get_info(data: bytes, password: str = "") -> dict:
         }
 
 
+@with_qpdf_lock
 def merge_pdfs(files: list[bytes]) -> bytes:
     """Junta vários PDFs (mínimo 2) na ordem recebida. Tamanhos de página podem diferir."""
     if not isinstance(files, (list, tuple)) or len(files) < 2:
@@ -72,6 +75,7 @@ def merge_pdfs(files: list[bytes]) -> bytes:
             src.close()
 
 
+@with_qpdf_lock
 def split_pdf(
     data: bytes, mode: str = "each", ranges: str | None = None
 ) -> list[tuple[str, bytes]]:
@@ -103,6 +107,7 @@ def split_pdf(
         return results
 
 
+@with_qpdf_lock
 def extract_pages(data: bytes, spec: str) -> bytes:
     """Novo PDF só com as páginas de ``spec``, na ordem em que aparecem no spec."""
     if not isinstance(spec, str) or not spec.strip():
@@ -113,6 +118,7 @@ def extract_pages(data: bytes, spec: str) -> bytes:
             return save_pdf(out)
 
 
+@with_qpdf_lock
 def delete_pages(data: bytes, spec: str) -> bytes:
     """Remove as páginas de ``spec``. Erro se isso apagaria o documento inteiro."""
     if not isinstance(spec, str) or not spec.strip():
@@ -127,6 +133,7 @@ def delete_pages(data: bytes, spec: str) -> bytes:
             return save_pdf(out)
 
 
+@with_qpdf_lock
 def rotate_pdf(data: bytes, angle: int, spec: str | None = None) -> bytes:
     """Gira páginas (todas se ``spec`` for None). ``angle`` ∈ {90, 180, 270, -90}.
 
@@ -142,6 +149,7 @@ def rotate_pdf(data: bytes, angle: int, spec: str | None = None) -> bytes:
         return save_pdf(pdf)
 
 
+@with_qpdf_lock
 def reorder_pages(data: bytes, order: str) -> bytes:
     """Reordena páginas. ``order`` (ex.: ``"3,1,2"``) deve citar cada página exatamente uma vez."""
     if not isinstance(order, str) or not order.strip():

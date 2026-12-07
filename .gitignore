@@ -10,3 +10,4 @@ build/
 .coverage
 htmlcov/
 tmp/
+e2e-report/

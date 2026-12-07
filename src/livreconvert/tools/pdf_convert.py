@@ -12,7 +12,8 @@ from reportlab.lib.pagesizes import A4, landscape, letter
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from ..core.errors import InvalidInputError
+from ..core.errors import InvalidInputError, PasswordError
+from ..core.locks import PDFIUM_LOCK, QPDF_LOCK
 from ..core.pages import parse_page_spec
 from ..core.pdfio import open_pdf
 from .image_tools import MAX_PIXELS
@@ -44,39 +45,41 @@ def pdf_to_images(
         raise InvalidInputError(f"DPI deve ser um inteiro entre {lo} e {hi}.")
 
     pil_format, ext = _IMAGE_FORMATS[key]
-    with open_pdf(data, password) as pdf:
+    # ordem de travas: QPDF_LOCK sempre antes de PDFIUM_LOCK (core/locks.py)
+    with QPDF_LOCK, open_pdf(data, password) as pdf:
         indices = parse_page_spec(spec, len(pdf.pages))
 
-    try:
-        doc = pypdfium2.PdfDocument(data, password=password or None)
-    except pypdfium2.PdfiumError as exc:
-        raise InvalidInputError("Não foi possível abrir o PDF para renderizar.") from exc
-    try:
-        out: list[tuple[str, bytes]] = []
-        for index in indices:
-            page = doc[index]
-            try:
-                pw, ph = page.get_size()
-                scale = dpi / 72
-                if pw * scale * ph * scale > MAX_PIXELS:
-                    raise InvalidInputError(
-                        f"Página {index + 1} gera imagem grande demais com {dpi} dpi; "
-                        "reduza o DPI."
-                    )
-                img = page.render(scale=dpi / 72).to_pil()
-            finally:
-                page.close()
-            if pil_format == "JPEG":
-                img = img.convert("RGB")
-            buf = io.BytesIO()
-            if pil_format == "JPEG":
-                img.save(buf, format="JPEG", quality=90)
-            else:
-                img.save(buf, format="PNG")
-            out.append((f"page_{index + 1:03d}.{ext}", buf.getvalue()))
-        return out
-    finally:
-        doc.close()
+    with PDFIUM_LOCK:  # bug 013: PDFium não é thread-safe
+        try:
+            doc = pypdfium2.PdfDocument(data, password=password or None)
+        except pypdfium2.PdfiumError as exc:
+            raise InvalidInputError("Não foi possível abrir o PDF para renderizar.") from exc
+        try:
+            out: list[tuple[str, bytes]] = []
+            for index in indices:
+                page = doc[index]
+                try:
+                    pw, ph = page.get_size()
+                    scale = dpi / 72
+                    if pw * scale * ph * scale > MAX_PIXELS:
+                        raise InvalidInputError(
+                            f"Página {index + 1} gera imagem grande demais com {dpi} dpi; "
+                            "reduza o DPI."
+                        )
+                    img = page.render(scale=dpi / 72).to_pil()
+                finally:
+                    page.close()
+                if pil_format == "JPEG":
+                    img = img.convert("RGB")
+                buf = io.BytesIO()
+                if pil_format == "JPEG":
+                    img.save(buf, format="JPEG", quality=90)
+                else:
+                    img.save(buf, format="PNG")
+                out.append((f"page_{index + 1:03d}.{ext}", buf.getvalue()))
+            return out
+        finally:
+            doc.close()
 
 
 def _load_image(index: int, data: bytes) -> Image.Image:
@@ -161,14 +164,64 @@ def images_to_pdf(
     return buf.getvalue()
 
 
-def pdf_to_text(data: bytes, password: str = "") -> str:
-    """Extrai o texto de todas as páginas, separadas por ``\\f``."""
-    with open_pdf(data, password):
-        pass  # valida o arquivo e a senha; erros já vêm traduzidos
+def _normalize_text(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _pypdf_page_text(data: bytes, password: str, index: int) -> str:
+    """Fallback página a página (só usado quando o PDFium falha numa página)."""
     try:
         reader = pypdf.PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
             reader.decrypt(password or "")
-        return "\f".join(page.extract_text() or "" for page in reader.pages)
+        return _normalize_text(reader.pages[index].extract_text() or "")
+    except Exception:  # noqa: BLE001 - pypdf levanta tipos variados; página vira vazia
+        return ""
+
+
+def pdf_to_text(data: bytes, password: str = "") -> str:
+    """Extrai o texto de todas as páginas, separadas por ``\\f``.
+
+    Usa pypdfium2 (rápido e sem o limite de tokens do pypdf, bug 011); se o PDFium falhar numa
+    página, cai para o pypdf só naquela página.
+    """
+    with QPDF_LOCK:  # ordem de travas: QPDF_LOCK antes de PDFIUM_LOCK
+        with open_pdf(data, password):
+            pass  # valida o arquivo e a senha; erros já vêm traduzidos
+        with PDFIUM_LOCK:  # bug 013
+            try:
+                doc = pypdfium2.PdfDocument(data, password=password or None)
+            except pypdfium2.PdfiumError as exc:
+                if "assword" in str(exc):
+                    raise PasswordError(
+                        "PDF protegido por senha." if not password else "Senha incorreta."
+                    ) from exc
+                return _pypdf_all_pages(data, password)
+            try:
+                texts: list[str] = []
+                for index in range(len(doc)):
+                    try:
+                        page = doc[index]
+                        try:
+                            textpage = page.get_textpage()
+                            try:
+                                texts.append(_normalize_text(textpage.get_text_range()))
+                            finally:
+                                textpage.close()
+                        finally:
+                            page.close()
+                    except Exception:  # noqa: BLE001 - PdfiumError e afins: tenta o pypdf
+                        texts.append(_pypdf_page_text(data, password, index))
+                return "\f".join(texts)
+            finally:
+                doc.close()
+
+
+def _pypdf_all_pages(data: bytes, password: str) -> str:
+    try:
+        reader = pypdf.PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            reader.decrypt(password or "")
+        return "\f".join(_normalize_text(p.extract_text() or "") for p in reader.pages)
     except Exception as exc:  # pypdf levanta tipos variados para PDFs malformados
         raise InvalidInputError("Não foi possível extrair o texto do PDF.") from exc

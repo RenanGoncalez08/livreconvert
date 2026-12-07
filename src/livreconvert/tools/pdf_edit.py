@@ -12,6 +12,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from livreconvert.core.errors import InvalidInputError
+from livreconvert.core.locks import with_qpdf_lock
 from livreconvert.core.pages import parse_page_spec
 from livreconvert.core.pdfio import open_pdf, save_pdf
 
@@ -115,6 +116,7 @@ def _apply(pdf: pikepdf.Pdf, index: int, draw) -> None:
     page.contents_add(pikepdf.Stream(pdf, placement), prepend=False)
 
 
+@with_qpdf_lock
 def add_watermark(
     data: bytes,
     text: str,
@@ -168,6 +170,7 @@ def _check_format(fmt: str) -> str:
     return fmt
 
 
+@with_qpdf_lock
 def add_page_numbers(
     data: bytes,
     position: str = "bottom-center",

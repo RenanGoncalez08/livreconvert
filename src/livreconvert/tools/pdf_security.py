@@ -7,9 +7,11 @@ import secrets
 import pikepdf
 
 from livreconvert.core.errors import InvalidInputError
+from livreconvert.core.locks import with_qpdf_lock
 from livreconvert.core.pdfio import open_pdf, save_pdf
 
 
+@with_qpdf_lock
 def protect_pdf(
     data: bytes,
     user_password: str,
@@ -49,6 +51,7 @@ def protect_pdf(
         )
 
 
+@with_qpdf_lock
 def unlock_pdf(data: bytes, password: str) -> bytes:
     """Remove a criptografia. Senha errada -> PasswordError; PDF sem senha só é regravado."""
     with open_pdf(data, password) as pdf:

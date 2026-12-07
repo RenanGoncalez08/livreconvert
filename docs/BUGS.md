@@ -17,3 +17,11 @@ Cada linha aponta para o teste de regressão que impede o bug de voltar.
 | 102 | 3 | "Baixar" no desktop mandava o arquivo todo em base64 numa só chamada JS->Python (80 MB = ~107 MB de string); agora `save_begin/save_chunk/save_end` em pedaços de ~1,5 MB (`save_file` mantido). Também: `FileDialog.SAVE` do pywebview 5+/6 com fallback para `SAVE_DIALOG` | tests/regression/test_bug_102_chunked_save.py |
 | 103 | 3 | Frontend mostrava "Redução 100%/82%/30%" para PDF->texto, PDF->imagens e juntar PDFs (não é compressão); agora só quando 1 arquivo de entrada e saída com a mesma extensão. Só JS: verificar manualmente em Juntar PDF / PDF para texto (sem card "Redução") e Comprimir PDF (com card) | (manual, sem teste automatizado) |
 | 010 | 2 | Mensagem de imagem inválida vazava texto interno do Pillow (`<_io.BytesIO object at 0x...>`) | `tests/regression/test_bug_010_image_error_leak.py` |
+
+### E2E (arquivos reais)
+
+| Nº | Seção | Descrição | Teste |
+|---|---|---|---|
+| 011 | E2E | `pdf_to_text` falhava (400) em PDF válido com página de conteúdo enorme (pypdf: `LimitReachedError`, 2M tokens por stream) e era muito lento em PDFs grandes; agora extrai com pypdfium2, com fallback para pypdf por página | tests/regression/test_bug_011_text_huge_content_stream.py |
+| 012 | E2E | pikepdf/qpdf não é thread-safe: abrir/proteger PDFs criptografados em paralelo dava `PasswordError` espúrio (401) e saídas corrompidas; agora `QPDF_LOCK` (RLock) cobre todo o trabalho com pikepdf nas ferramentas (`core/locks.py`) | tests/regression/test_bug_012_concurrent_encrypted_open.py |
+| 013 | E2E | pypdfium2/PDFium não é thread-safe: `pdf_to_images` concorrente dava `PdfiumError` e derrubava o processo (crash nativo); agora `PDFIUM_LOCK` em todo uso de pdfium | tests/regression/test_bug_013_concurrent_pdfium.py |

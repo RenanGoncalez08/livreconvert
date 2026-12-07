@@ -10,6 +10,7 @@ from pikepdf import Name, PdfImage
 from PIL import Image
 
 from livreconvert.core.errors import InvalidInputError
+from livreconvert.core.locks import with_qpdf_lock
 from livreconvert.core.pdfio import open_pdf, save_pdf
 
 # nível -> (lado maior máximo em px ou None, qualidade JPEG)
@@ -64,6 +65,7 @@ def _recompress_image(obj: pikepdf.Stream, max_side: int | None, quality: int) -
     return True
 
 
+@with_qpdf_lock
 def compress_pdf(data: bytes, level: str = "medium") -> bytes:
     """Reduz o tamanho do PDF recomprimindo imagens e streams.
 
@@ -97,6 +99,7 @@ def compress_pdf(data: bytes, level: str = "medium") -> bytes:
     return out if len(out) < len(data) else data
 
 
+@with_qpdf_lock
 def repair_pdf(data: bytes) -> bytes:
     """Reescreve o PDF com pikepdf (reconstrói xref e estrutura quando possível)."""
     pdf = open_pdf(data)
