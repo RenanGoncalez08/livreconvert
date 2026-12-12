@@ -2,6 +2,12 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [0.3.1]
+
+### Alterado
+- Fonte IBM Plex Sans (SIL OFL 1.1) empacotada no app, subconjunto Latin1, pesos 400/500/600.
+- Ícone do programa refeito na nova paleta (`scripts/make_icons.py` gera `.png` e `.ico`).
+
 ## [0.3.0]
 
 ### Alterado

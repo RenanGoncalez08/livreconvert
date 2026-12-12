@@ -1,4 +1,19 @@
-/* LivreConvert - estilos (ver docs/DESIGN.md). Sem fontes ou recursos externos. */
+/* LivreConvert - estilos (ver docs/DESIGN.md). Sem recursos externos: a fonte vem de fonts/. */
+
+/* IBM Plex Sans (SIL OFL 1.1, ver fonts/OFL.txt), subconjunto Latin1. */
+@font-face {
+  font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap;
+  src: local("IBM Plex Sans"), local("IBMPlexSans"), url("fonts/IBMPlexSans-Regular-Latin1.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans"; font-style: normal; font-weight: 500; font-display: swap;
+  src: local("IBM Plex Sans Medium"), local("IBMPlexSans-Medium"), url("fonts/IBMPlexSans-Medium-Latin1.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap;
+  src: local("IBM Plex Sans SemiBold"), local("IBMPlexSans-SemiBold"), url("fonts/IBMPlexSans-SemiBold-Latin1.woff2") format("woff2");
+}
+
 :root {
   --canvas: #f2f3f5;
   --surface: #ffffff;
