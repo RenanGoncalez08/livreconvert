@@ -2,7 +2,7 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
-## [Não lançado]
+## [0.3.2]
 
 ### Alterado
 - Ícone novo do app (arte enviada pelo autor). A arte-mestra fica em `packaging/icon-source.png`; `scripts/make_icons.py --import <arte>` recorta, remove o fundo branco e gera `.png`/`.ico`. O `favicon.svg` da interface é um redesenho vetorial da mesma arte.

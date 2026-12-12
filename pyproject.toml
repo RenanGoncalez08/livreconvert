@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "livreconvert"
-version = "0.3.1"
+version = "0.3.2"
 description = "App de desktop open source para converter arquivos (PDF, imagens, Office) — alternativa livre a sites como iLovePDF."
 readme = "README.md"
 license = "MIT"
