@@ -1668,7 +1668,15 @@ class MainWindow(QMainWindow):
 
     # ---- eventos de janela
 
+    def apply_class_icon(self) -> bool:
+        """Põe o logo no ícone da classe da janela, que é o que a barra de tarefas usa (Windows)."""
+        try:
+            return winchrome.apply_class_icon_from_window(int(self.winId()))
+        except Exception:  # noqa: BLE001 (cosmético: nunca derruba a janela)
+            return False
+
     def showEvent(self, ev) -> None:
+        self.apply_class_icon()
         super().showEvent(ev)
         self.apply_chrome()  # o HWND só existe de fato depois de mostrar
 
@@ -1685,10 +1693,16 @@ class MainWindow(QMainWindow):
         return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
 
     def place_window(self) -> bool:
-        """Posiciona antes de mostrar: restaura a geometria salva ou centraliza o padrão.
+        """Posiciona antes de mostrar e já põe o logo na classe da janela (barra de tarefas).
 
         Devolve True se a janela deve abrir maximizada.
         """
+        maximized = self._place_geometry()
+        self.apply_class_icon()  # só depois da geometria: winId() cria a janela nativa
+        return maximized
+
+    def _place_geometry(self) -> bool:
+        """Restaura a geometria salva ou centraliza o padrão."""
         screens = [s.availableGeometry() for s in QGuiApplication.screens()]
         data = self.settings.value("window/geometry", None)
         if isinstance(data, QByteArray) and not data.isEmpty() and self.restoreGeometry(data):

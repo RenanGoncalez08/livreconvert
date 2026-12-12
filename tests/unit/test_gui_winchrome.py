@@ -203,3 +203,83 @@ def test_animations_default_true_when_load_fails(monkeypatch, windows):
 
     monkeypatch.setattr(winchrome, "_get_user32", fail)
     assert winchrome.animations_enabled() is True
+
+
+# ícone da classe ----------------------------------------------------------
+
+
+class FakeIconUser32:
+    def __init__(self, big=0x111, small=0x222, boom=False):
+        self.class_calls = []
+        self.msgs = []
+        self.big = big
+        self.small = small
+        self.boom = boom
+
+    def SetClassLongPtrW(self, hwnd, index, value):
+        if self.boom:
+            raise OSError("falhou")
+        self.class_calls.append((hwnd, index, value))
+        return 0
+
+    def SendMessageW(self, hwnd, msg, wparam, lparam):
+        self.msgs.append((hwnd, msg, wparam))
+        return self.big if wparam == winchrome.ICON_BIG else self.small
+
+
+@pytest.fixture
+def fake_icons(monkeypatch, windows):
+    u = FakeIconUser32()
+    monkeypatch.setattr(winchrome, "_get_user32_icons", lambda: u)
+    return u
+
+
+def test_class_icon_indexes_are_gclp_values():
+    assert winchrome.GCLP_HICON == -14
+    assert winchrome.GCLP_HICONSM == -34
+
+
+def test_set_class_icon_sets_big_and_small(fake_icons):
+    assert winchrome.set_class_icon(7, 0xAA, 0xBB) is True
+    assert fake_icons.class_calls == [(7, -14, 0xAA), (7, -34, 0xBB)]
+
+
+def test_set_class_icon_rejects_null_handles(fake_icons):
+    assert winchrome.set_class_icon(0, 1, 2) is False
+    assert winchrome.set_class_icon(7, 0, 2) is False
+    assert winchrome.set_class_icon(7, 1, 0) is False
+    assert fake_icons.class_calls == []
+
+
+def test_set_class_icon_never_raises(monkeypatch, windows):
+    monkeypatch.setattr(winchrome, "_get_user32_icons", lambda: FakeIconUser32(boom=True))
+    assert winchrome.set_class_icon(7, 1, 2) is False
+
+
+def test_set_class_icon_outside_windows(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert winchrome.set_class_icon(7, 1, 2) is False
+    assert winchrome.get_window_icons(7) == (0, 0)
+    assert winchrome.apply_class_icon_from_window(7) is False
+
+
+def test_get_window_icons_uses_wm_geticon(fake_icons):
+    assert winchrome.get_window_icons(9) == (0x111, 0x222)
+    assert (9, 0x7F, 1) in fake_icons.msgs and (9, 0x7F, 0) in fake_icons.msgs
+
+
+def test_apply_class_icon_from_window_copies_qt_icons(fake_icons):
+    assert winchrome.apply_class_icon_from_window(9) is True
+    assert fake_icons.class_calls == [(9, -14, 0x111), (9, -34, 0x222)]
+
+
+def test_apply_class_icon_falls_back_when_one_size_missing(monkeypatch, windows):
+    u = FakeIconUser32(big=0, small=0x222)
+    monkeypatch.setattr(winchrome, "_get_user32_icons", lambda: u)
+    assert winchrome.apply_class_icon_from_window(9) is True
+    assert u.class_calls == [(9, -14, 0x222), (9, -34, 0x222)]
+
+
+def test_apply_class_icon_without_any_icon_is_false(monkeypatch, windows):
+    monkeypatch.setattr(winchrome, "_get_user32_icons", lambda: FakeIconUser32(big=0, small=0))
+    assert winchrome.apply_class_icon_from_window(9) is False

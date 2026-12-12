@@ -113,3 +113,68 @@ def animations_enabled() -> bool:
         return bool(flag.value)
     except _CALL_ERRORS:
         return True
+
+
+# ---- ícone da classe da janela -------------------------------------------------------------------
+# A barra de tarefas do Windows 11 usa o ícone da CLASSE da janela. O Qt registra a classe com o
+# recurso "IDI_ICON1" do módulo, que o PyInstaller não cria com esse nome: sem ele a barra mostra
+# o ícone genérico, mesmo com WM_SETICON correto na janela.
+
+GCLP_HICON = -14
+GCLP_HICONSM = -34
+WM_GETICON = 0x007F
+ICON_SMALL = 0
+ICON_BIG = 1
+
+
+def _get_user32_icons():
+    """Carrega user32.dll (só chamada no Windows) com as assinaturas de ícone/classe."""
+    user32 = ctypes.WinDLL("user32")
+    set_class = user32.SetClassLongPtrW
+    set_class.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+    set_class.restype = ctypes.c_void_p
+    send = user32.SendMessageW
+    send.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+    send.restype = ctypes.c_void_p
+    return user32
+
+
+def set_class_icon(hwnd: int, big: int, small: int) -> bool:
+    """Define os ícones da classe da janela (GCLP_HICON e GCLP_HICONSM).
+
+    `big` e `small` são HICONs que precisam continuar válidos enquanto o processo viver.
+    Só no Windows; fora dele, ou com alça nula, devolve False. Nunca levanta exceção.
+    """
+    if sys.platform != "win32" or not hwnd or not big or not small:
+        return False
+    try:
+        user32 = _get_user32_icons()
+        user32.SetClassLongPtrW(hwnd, GCLP_HICON, big)
+        user32.SetClassLongPtrW(hwnd, GCLP_HICONSM, small)
+    except _CALL_ERRORS:
+        return False
+    return True
+
+
+def get_window_icons(hwnd: int) -> tuple[int, int]:
+    """Lê (grande, pequeno) da janela via WM_GETICON, os HICONs que o próprio Qt definiu.
+
+    Devolve (0, 0) quando indisponível. Nunca levanta exceção.
+    """
+    if sys.platform != "win32" or not hwnd:
+        return (0, 0)
+    try:
+        user32 = _get_user32_icons()
+        big = user32.SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) or 0
+        small = user32.SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) or 0
+    except _CALL_ERRORS:
+        return (0, 0)
+    return (int(big), int(small))
+
+
+def apply_class_icon_from_window(hwnd: int) -> bool:
+    """Copia os ícones que o Qt pôs na janela para a classe dela. True se aplicou."""
+    big, small = get_window_icons(hwnd)
+    big = big or small
+    small = small or big
+    return set_class_icon(hwnd, big, small)

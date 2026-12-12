@@ -17,6 +17,8 @@ Saídas (relativas a --out-dir, padrão: raiz do repo):
 from __future__ import annotations
 
 import argparse
+import io
+import struct
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageOps
@@ -68,15 +70,59 @@ def import_art(path: Path) -> Image.Image:
     return square.resize((MASTER_SIZE, MASTER_SIZE), Image.LANCZOS)
 
 
+def _bmp_frame(img: Image.Image) -> bytes:
+    """Frame ICO em BMP 32 bpp (BGRA, de baixo para cima) com máscara AND de 1 bit."""
+    w, h = img.size
+    bgra = img.tobytes("raw", "BGRA")
+    stride = w * 4
+    pixels = b"".join(bgra[y * stride : (y + 1) * stride] for y in reversed(range(h)))
+    alpha = img.getchannel("A").tobytes()
+    mask_stride = ((w + 31) // 32) * 4
+    mask = bytearray()
+    for y in reversed(range(h)):
+        row = bytearray(mask_stride)
+        for x in range(w):
+            if alpha[y * w + x] < 128:  # transparente: bit 1 na máscara AND
+                row[x >> 3] |= 0x80 >> (x & 7)
+        mask += row
+    # BITMAPINFOHEADER: altura dobrada (XOR + AND)
+    header = struct.pack("<IiiHHIIiiII", 40, w, 2 * h, 1, 32, 0, 0, 0, 0, 0, 0)
+    return header + pixels + bytes(mask)
+
+
+def write_ico(master: Image.Image, path: Path, sizes: list[int]) -> None:
+    """Grava um ICO à mão: BMP 32 bpp para tamanhos < 256 e PNG para 256."""
+    master = master.convert("RGBA")
+    frames: list[tuple[int, bytes]] = []
+    for s in sizes:
+        img = master.resize((s, s), Image.LANCZOS)
+        if s >= 256:
+            buf = io.BytesIO()
+            img.save(buf, "PNG", optimize=True)
+            frames.append((s, buf.getvalue()))
+        else:
+            frames.append((s, _bmp_frame(img)))
+
+    header = struct.pack("<HHH", 0, 1, len(frames))
+    entries = b""
+    offset = len(header) + 16 * len(frames)
+    blobs = b""
+    for s, data in frames:
+        dim = s if s < 256 else 0  # 0 significa 256 no ICONDIRENTRY
+        entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset)
+        blobs += data
+        offset += len(data)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_bytes(header + entries + blobs)
+
+
 def write_outputs(master: Image.Image, out_dir: Path) -> None:
     png = ImageOps.contain(master, (PNG_SIZE, PNG_SIZE), Image.LANCZOS)
     for rel in ("packaging/icon.png", "src/livreconvert/api/static/icon.png"):
         dest = out_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         png.save(dest, optimize=True)
-    ico = out_dir / "packaging" / "icon.ico"
-    ico.parent.mkdir(parents=True, exist_ok=True)
-    master.save(ico, sizes=[(s, s) for s in ICO_SIZES])
+    write_ico(master, out_dir / "packaging" / "icon.ico", ICO_SIZES)
 
 
 def main(argv: list[str] | None = None) -> int:
