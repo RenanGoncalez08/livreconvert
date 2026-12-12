@@ -2,7 +2,7 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
-## [Não lançado]
+## [0.4.0] — 2026-12-12
 
 ### Alterado
 - **App de desktop nativo**: a interface agora é Qt Widgets (PySide6-Essentials, LGPL), sem HTML e sem
