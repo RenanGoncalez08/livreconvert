@@ -157,3 +157,8 @@ def test_install_translator_missing_dir_is_silent(tmp_path):
     if qapp is None or gui_app._TRANSLATORS:
         pytest.skip("ja instalado ou sem app")
     assert gui_app.install_translator(qapp, str(tmp_path)) is False
+
+
+def test_chevron_right_lives_in_icons_map(qapp):
+    assert "chevron-right" in icons.ICONS
+    assert _has_color(_pixels(icons.icon_pixmap("chevron-right", "#ff0000", 24)), (255, 0, 0))

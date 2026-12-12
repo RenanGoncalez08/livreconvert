@@ -16,9 +16,16 @@ Mode = Literal["light", "dark"]
 
 TOKENS: dict[str, dict[str, str]] = {
     "light": {
-        "canvas": "#f2f3f5",
-        "surface": "#ffffff",
-        "line": "#d9dce1",
+        # camadas (Windows 11): base = janela/topbar/navegação; layer = área de conteúdo; card = cartões
+        "base": "#f3f3f3",
+        "layer": "#f9f9f9",
+        "card": "#ffffff",
+        "line": "#e5e5e5",
+        "stroke_strong": "#c8c8c8",  # borda inferior dos controles
+        # preenchimentos translúcidos (#AARRGGBB) de hover, pressionado e selecionado
+        "hover_fill": "#0a000000",
+        "press_fill": "#06000000",
+        "select_fill": "#0f000000",
         "ink": "#1c2128",
         "ink2": "#596270",
         "accent": "#155e75",
@@ -30,9 +37,14 @@ TOKENS: dict[str, dict[str, str]] = {
         "warning": "#9a5b00",
     },
     "dark": {
-        "canvas": "#15181c",
-        "surface": "#1d2126",
-        "line": "#2f353d",
+        "base": "#202020",
+        "layer": "#272727",
+        "card": "#2d2d2d",
+        "line": "#3a3a3a",
+        "stroke_strong": "#4a4a4a",
+        "hover_fill": "#0fffffff",
+        "press_fill": "#0affffff",
+        "select_fill": "#17ffffff",
         "ink": "#e5e7ea",
         "ink2": "#9aa3ae",
         "accent": "#4fa8c2",
@@ -44,6 +56,10 @@ TOKENS: dict[str, dict[str, str]] = {
         "warning": "#d9a441",
     },
 }
+# Nomes antigos (usados por widgets e testes): canvas = base e surface = card.
+for _mode_tokens in TOKENS.values():
+    _mode_tokens["canvas"] = _mode_tokens["base"]
+    _mode_tokens["surface"] = _mode_tokens["card"]
 
 # Pilha de fontes de app.css (a primeira instalada vence; a IBM Plex Sans vem empacotada).
 FONT_FALLBACKS = ("Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif")
@@ -66,18 +82,32 @@ def mix(fg: str, bg: str, alpha: float) -> str:
     return QColor(r, g, b).name()
 
 
+def over(fill: str, bg: str) -> str:
+    """Cor opaca de ``fill`` (#RRGGBB ou #AARRGGBB, translúcida) pintada sobre ``bg``."""
+    c = QColor(fill)
+    return mix(QColor(c.red(), c.green(), c.blue()).name(), bg, c.alphaF())
+
+
+def css(color: str) -> str:
+    """Cor para QSS: ``#AARRGGBB`` vira ``rgba(r, g, b, a)`` (o QSS não lê o formato do Qt)."""
+    c = QColor(color)
+    if c.alpha() == 255:
+        return c.name()
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, {c.alpha()})"
+
+
 def palette(mode: str) -> QPalette:
     t = tokens(mode)
     pal = QPalette()
     roles = {
-        QPalette.ColorRole.Window: t["canvas"],
+        QPalette.ColorRole.Window: t["base"],
         QPalette.ColorRole.WindowText: t["ink"],
-        QPalette.ColorRole.Base: t["surface"],
-        QPalette.ColorRole.AlternateBase: t["canvas"],
+        QPalette.ColorRole.Base: t["card"],
+        QPalette.ColorRole.AlternateBase: t["layer"],
         QPalette.ColorRole.Text: t["ink"],
-        QPalette.ColorRole.Button: t["surface"],
+        QPalette.ColorRole.Button: t["card"],
         QPalette.ColorRole.ButtonText: t["ink"],
-        QPalette.ColorRole.ToolTipBase: t["surface"],
+        QPalette.ColorRole.ToolTipBase: t["card"],
         QPalette.ColorRole.ToolTipText: t["ink"],
         QPalette.ColorRole.Highlight: t["accent"],
         QPalette.ColorRole.HighlightedText: t["accent_ink"],
@@ -119,75 +149,76 @@ def system_is_dark() -> bool:
 def stylesheet(mode: str) -> str:
     """QSS do modo. Controles desenhados à mão (Button, SideItem, ...) não dependem dele."""
     t = tokens(mode)
-    handle = mix(t["ink2"], t["surface"], 0.45)
-    handle_hover = mix(t["ink2"], t["surface"], 0.75)
-    dis_ink = mix(t["ink"], t["surface"], 0.55)
-    dis_line = mix(t["line"], t["surface"], 0.55)
+    dis_ink = mix(t["ink"], t["card"], 0.55)
+    dis_edge = mix(t["line"], t["card"], 0.55)
+    field_hover = over(t["hover_fill"], t["card"])
+    handle = mix(t["ink2"], t["card"], 0.5)
     return f"""
-QMainWindow, QWidget#Root {{ background: {t["canvas"]}; }}
+QMainWindow, QWidget#Root {{ background: {t["base"]}; }}
 QLabel {{ background: transparent; }}
 QToolTip {{
-    background: {t["surface"]}; color: {t["ink"]}; border: 1px solid {t["line"]};
+    background: {t["card"]}; color: {t["ink"]}; border: 1px solid {t["line"]};
     border-radius: 4px; padding: 4px 8px;
 }}
 
-/* ---------- topo e estrutura ---------- */
-QWidget#Topbar {{ background: {t["canvas"]}; border: none; border-bottom: 1px solid {t["line"]}; }}
-QFrame#Sidebar {{ background: {t["canvas"]}; border: none; border-right: 1px solid {t["line"]}; }}
+/* ---------- camadas: base (topbar e navegação) e layer (conteúdo, pintada por LayerPanel) ---------- */
+QWidget#Topbar {{ background: {t["base"]}; border: none; }}
+QFrame#Sidebar {{ background: {t["base"]}; border: none; }}
+QFrame#Sidebar[drawer="true"] {{ border-right: 1px solid {t["line"]}; }}
 QFrame#SidebarAbout {{ background: transparent; border: none; border-top: 1px solid {t["line"]}; }}
-QWidget#Main {{ background: {t["surface"]}; }}
-QWidget#Content {{ background: {t["surface"]}; }}
-QWidget#BarArea {{ background: {t["surface"]}; border: none; border-top: 1px solid {t["line"]}; }}
-QWidget#Backdrop {{ background: rgba(0, 0, 0, 102); }}
+QWidget#Content {{ background: transparent; }}
+QWidget#BarArea {{ background: transparent; border: none; border-top: 1px solid {t["line"]}; }}
 QFrame#Divider {{ background: {t["line"]}; border: none; max-height: 1px; min-height: 1px; }}
 QFrame#DividerV {{ background: {t["line"]}; border: none; max-width: 1px; min-width: 1px; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 
-/* ---------- barras de rolagem ---------- */
-QScrollBar:vertical {{ background: transparent; width: 12px; margin: 0; border: none; }}
+/* ---------- barras de rolagem de listas do Qt (a rolagem do app é OverlayScroll) ---------- */
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; border: none; }}
 QScrollBar::handle:vertical {{
     background: {handle}; min-height: 32px; border-radius: 3px; margin: 2px 2px 2px 4px;
 }}
-QScrollBar::handle:vertical:hover {{ background: {handle_hover}; }}
-QScrollBar:horizontal {{ background: transparent; height: 12px; margin: 0; border: none; }}
-QScrollBar::handle:horizontal {{
-    background: {handle}; min-width: 32px; border-radius: 4px; margin: 2px 2px 2px 2px;
-}}
-QScrollBar::handle:horizontal:hover {{ background: {handle_hover}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; background: none; border: none; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
-/* ---------- campos ---------- */
+/* ---------- campos (TextBox do Win11: borda inferior forte; com foco, 2 px na cor de destaque) ---------- */
 QLineEdit {{
-    background: {t["surface"]}; color: {t["ink"]}; border: 1px solid {t["line"]};
-    border-radius: 4px; padding: 0 6px; min-height: 30px; max-height: 30px;
+    background: {t["card"]}; color: {t["ink"]};
+    border: 1px solid {t["line"]}; border-bottom: 1px solid {t["stroke_strong"]};
+    border-radius: 4px; padding: 0 8px 1px 8px; min-height: 28px; max-height: 32px;
     selection-background-color: {t["accent"]}; selection-color: {t["accent_ink"]};
 }}
-QLineEdit:hover {{ border-color: {t["ink2"]}; }}
-QLineEdit:disabled {{ color: {dis_ink}; border-color: {dis_line}; }}
-QLineEdit#Search {{ padding: 0 56px 0 30px; border-color: {t["line"]}; }}
-QLineEdit#Search:hover {{ border-color: {t["line"]}; }}
-QComboBox {{
-    background: {t["surface"]}; color: {t["ink"]}; border: 1px solid {t["line"]};
-    border-radius: 4px; padding: 0 28px 0 12px; min-height: 30px; max-height: 30px;
+QLineEdit:hover {{ background: {field_hover}; }}
+QLineEdit:focus {{
+    background: {t["card"]}; border-bottom: 2px solid {t["accent"]}; padding-bottom: 0;
 }}
-QComboBox:hover {{ border-color: {t["ink2"]}; }}
-QComboBox:disabled {{ color: {dis_ink}; border-color: {dis_line}; }}
+QLineEdit:disabled {{
+    background: {t["card"]}; color: {dis_ink}; border: 1px solid {dis_edge};
+}}
+QLineEdit#Search {{ padding: 0 56px 1px 32px; }}
+QLineEdit#Search:focus {{ padding: 0 56px 0 32px; }}
+QComboBox {{
+    background: {t["card"]}; color: {t["ink"]};
+    border: 1px solid {t["line"]}; border-bottom: 1px solid {t["stroke_strong"]};
+    border-radius: 4px; padding: 0 28px 1px 12px; min-height: 28px; max-height: 32px;
+}}
+QComboBox:hover {{ background: {field_hover}; }}
+QComboBox:focus {{ border-bottom: 2px solid {t["accent"]}; padding-bottom: 0; }}
+QComboBox:disabled {{ color: {dis_ink}; border: 1px solid {dis_edge}; }}
 QComboBox::drop-down {{ border: none; width: 0; }}
 QComboBox::down-arrow {{ image: none; width: 0; height: 0; }}
 QComboBox QAbstractItemView {{
-    background: {t["surface"]}; color: {t["ink"]}; border: 1px solid {t["line"]};
-    selection-background-color: {t["accent_subtle"]}; selection-color: {t["ink"]};
+    background: {t["card"]}; color: {t["ink"]}; border: 1px solid {t["line"]};
+    selection-background-color: {css(t["select_fill"])}; selection-color: {t["ink"]};
     outline: none; padding: 4px;
 }}
 QComboBox QAbstractItemView::item {{ min-height: 28px; padding-left: 8px; border-radius: 4px; }}
-QComboBox QAbstractItemView::item:selected {{ background: {t["accent_subtle"]}; color: {t["ink"]}; }}
+QComboBox QAbstractItemView::item:selected {{ background: {over(t["select_fill"], t["card"])}; color: {t["ink"]}; }}
 
 /* ---------- avisos ---------- */
 QFrame#Strip {{
-    background: {t["surface"]}; border: 1px solid {t["line"]}; border-left: 3px solid {t["line"]};
-    border-radius: 6px;
+    background: {t["card"]}; border: 1px solid {t["line"]}; border-left: 3px solid {t["line"]};
+    border-radius: 4px;
 }}
 QFrame#Strip[kind="error"] {{ border-left: 3px solid {t["danger"]}; }}
 QFrame#Strip[kind="warn"] {{ border-left: 3px solid {t["warning"]}; }}

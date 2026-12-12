@@ -97,15 +97,58 @@ Só em resposta a ações: transição de 120 ms em hover/seleção e no preench
 ## Implementação Qt (app de desktop)
 
 O app de desktop é nativo (Qt Widgets via PySide6-Essentials, LGPL), sem HTML. A especificação
-acima vale para as duas interfaces; a implementação Qt segue assim:
+acima vale para as duas interfaces (a web fica como está); a implementação Qt tem o visual de app do
+Windows 11 (referência: o app Configurações), mantendo as regras do projeto: cores sólidas, sem
+gradiente, vidro ou neon, fonte IBM Plex Sans, raio de 4 a 10 px, ícones Lucide, nenhum card dentro
+de card e todos os estados (hover, foco, pressionado, desativado, carregando).
 
-- **Cores e tipografia**: os mesmos tokens (claro e escuro) viram QSS em `gui/theme.py`
-  (`stylesheet(mode)`), com a paleta do Qt (`palette(mode)`) espelhando os mesmos valores hex.
-  A fonte é IBM Plex Sans em TTF (`gui/fonts/`), registrada por `gui/fonts.py`; sem ela, cai para a
-  fonte do sistema.
-- **Ícones**: os mesmos Lucide de `gui/icons.py`, renderizados em SVG e pintados com `currentColor`.
-- **Medidas**: barra superior 48 px, lateral 248 px, área de trabalho com no máximo 880 px, janela
-  inicial 1200 × 820 e mínima 800 × 600. Abaixo de 900 px de largura, a lateral vira gaveta.
+- **Cores e tipografia**: tokens em `gui/theme.py` (`TOKENS`), convertidos em QSS (`stylesheet(mode)`)
+  e na paleta do Qt (`palette(mode)`). A fonte é IBM Plex Sans em TTF (`gui/fonts/`), registrada por
+  `gui/fonts.py`; sem ela, cai para a fonte do sistema.
+- **Camadas** (claro / escuro):
+
+  | Token | Claro | Escuro | Uso |
+  |---|---|---|---|
+  | `base` | #F3F3F3 | #202020 | janela, topbar e painel de navegação |
+  | `layer` | #F9F9F9 | #272727 | área de conteúdo |
+  | `card` | #FFFFFF | #2D2D2D | cartões, campos e botões secundários |
+  | `line` | #E5E5E5 | #3A3A3A | bordas de 1 px e divisórias |
+  | `stroke_strong` | #C8C8C8 | #4A4A4A | borda inferior dos controles |
+  | `hover_fill` / `press_fill` / `select_fill` | preto a 4% / 2,5% / 6% | branco a 6% / 4% / 9% | hover, pressionado, selecionado |
+
+  `ink`, `ink2`, `accent`, `success`, `danger` e `warning` não mudaram; todo texto mantém contraste AA
+  sobre as três camadas (os testes conferem). `canvas` e `surface` seguem como apelidos de `base` e `card`.
+- **Barra de título integrada** (`gui/winchrome.py`, só Windows): a barra de título do sistema usa a
+  cor da topbar, o modo escuro conforme o tema, a borda `line` e cantos arredondados, para que as duas
+  pareçam uma faixa só. É reaplicada a cada troca de tema; onde não há suporte, nada acontece.
+- **Estrutura**: a topbar (48 px) não tem borda. A navegação (248 px) e a topbar ficam na camada `base`;
+  o conteúdo é uma camada `layer` encaixada entre elas, com borda de 1 px e raio 8 só no canto superior
+  esquerdo (`LayerPanel`). Largura útil do conteúdo: no máximo 880 px. Janela inicial 1200 × 820,
+  mínima 800 × 600. Abaixo de 900 px a camada ocupa a janela toda e a navegação vira gaveta.
+- **Navegação**: itens de 36 px, raio 4, sem borda. Hover usa `hover_fill`; o selecionado, `select_fill`,
+  texto em `ink` e um indicador de 3 × 16 px na cor de destaque (raio 2) na borda esquerda, que desliza
+  até o novo item em 200 ms. Os títulos de grupo seguem como antes.
+- **Início**: cada grupo (PDF, Converter, Imagem, Segurança) é um único cartão (`card`, borda `line`,
+  raio 8), com o título do grupo fora dele, acima. As linhas ficam dentro, separadas por divisórias de
+  1 px: ícone de 20 px, nome (14 px, peso 500) com a descrição embaixo (12 px, `ink2`) e chevron à
+  direita. Altura mínima de 60 px, a linha inteira é clicável e focável, com `hover_fill`.
+- **Tela da ferramenta**: cabeçalho, zona de soltar tracejada (raio 8) e, abaixo, a lista de arquivos em
+  um cartão com linhas de 48 px. As opções são um cartão "Opções" com uma linha por opção: rótulo e
+  ajuda à esquerda, controle à direita com 240 px de largura (interruptor de 40 × 20 px nas opções
+  liga/desliga, no lugar da caixa de seleção). O resultado é um cartão; a tabela das informações do PDF
+  é feita de linhas dentro dele.
+- **Controles Fluent**: botões de 32 px e raio 4. O primário tem fundo `accent` e borda inferior de 1 px
+  um tom mais escuro; o secundário tem fundo `card`, borda `line` e borda inferior `stroke_strong`.
+  Campos de texto, número, busca e seleção têm fundo `card`, raio 4, borda `line` e borda inferior
+  `stroke_strong`; com foco, a borda inferior fica com 2 px na cor de destaque (TextBox do Win11). O
+  select tem chevron-down. Botões e linhas navegáveis mostram um anel de 2 px no foco de teclado.
+- **Rolagem**: barra overlay (`OverlayScroll`) de 2 px em `ink2` a 50%, que só aparece ao rolar ou
+  passar o mouse e cresce para 6 px (raio 3) sob o cursor. Não ocupa largura.
+- **Movimento** (`widgets.motion_enabled()`): transições de 120 ms nos fundos de hover, 167 ms no
+  interruptor e na barra de rolagem, 200 ms no indicador da navegação e na gaveta. Se o Windows estiver
+  com "Efeitos de animação" desligados (`SPI_GETCLIENTAREAANIMATION`), tudo salta direto ao estado final.
+- **Ícones**: os mesmos Lucide de `gui/icons.py`, renderizados em SVG e pintados com `currentColor`
+  (o chevron-right das linhas fica em `widgets._EXTRA_ICONS`, mesma grade e traço).
 - **Estados** (vazio, carregando, erro, sucesso com régua, desabilitado por falta do LibreOffice)
   e textos são os mesmos da interface web.
 - **Foco e atalhos** seguem o comportamento do Qt (Ctrl+K e "/" para buscar, Tab para navegar).

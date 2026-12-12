@@ -1,7 +1,8 @@
 """Controles da interface nativa, desenhados com os tokens de docs/DESIGN.md.
 
 Cada controle guarda ``self.t`` (tokens do tema atual) e implementa ``apply_tokens`` para trocar
-de tema sem recriar a tela. Medidas, raios e pesos de fonte seguem api/static/app.css.
+de tema sem recriar a tela. O visual segue o app Configurações do Windows 11 (camadas, linhas em
+cartões, controles Fluent, rolagem overlay), com os tokens e a fonte do LivreConvert.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import unicodedata
 from collections.abc import Callable
 
 from PySide6.QtCore import (
+    QEasingCurve,
     QEvent,
     QMimeData,
     QPoint,
@@ -50,7 +52,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QScrollBar,
     QSizePolicy,
     QToolTip,
     QVBoxLayout,
@@ -70,6 +71,56 @@ def set_mode(mode: str) -> None:
 
 def current_tokens() -> dict[str, str]:
     return theme.tokens(_MODE["value"])
+
+
+# ---------------------------------------------------------------- movimento
+
+FADE_MS = 120  # fundos de hover/pressionado (120 a 167 ms)
+SLIDE_MS = 200  # indicador da navegação e gaveta
+
+
+def motion_enabled() -> bool:
+    """False se o Windows estiver com "Efeitos de animação" desligados (nada deve animar)."""
+    try:
+        from . import winchrome
+
+        return bool(winchrome.animations_enabled())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+class Fade:
+    """Valor de 0 a 1 que anda até ``to(alvo)`` (QVariantAnimation); sem animação, salta."""
+
+    def __init__(self, owner: QWidget, duration: int = FADE_MS) -> None:
+        self.value = 0.0
+        self._owner = owner
+        self._anim = QVariantAnimation(owner)
+        self._anim.setDuration(duration)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_value)
+
+    def _on_value(self, v) -> None:
+        self.value = float(v)
+        self._owner.update()
+
+    def running(self) -> bool:
+        return self._anim.state() == QVariantAnimation.State.Running
+
+    def to(self, target: float, animate: bool = True) -> None:
+        target = float(target)
+        if self.running() and float(self._anim.endValue()) == target:
+            return
+        if not self.running() and self.value == target:
+            return
+        self._anim.stop()
+        if not animate or not motion_enabled():
+            self.value = target
+            self._owner.update()
+            return
+        self._anim.setStartValue(self.value)
+        self._anim.setEndValue(target)
+        self._anim.start()
 
 
 # ---------------------------------------------------------------- utilidades
@@ -116,21 +167,20 @@ def pixmap(
     name: str, color: str, size: int, dpr: float = 1.0, stroke: float | None = None
 ) -> QPixmap:
     """Pixmap do ícone ``name`` (cai em "file" se o nome não existir)."""
-    if name not in icons.ICONS:
-        name = ICON_FALLBACK
-    if stroke is None:
+    if name in icons.ICONS and stroke is None:
         return icons.icon_pixmap(name, color, size, dpr)
-    from PySide6.QtCore import QRectF as _R
+    source = icons.ICONS.get(name) or icons.ICONS[ICON_FALLBACK]
     from PySide6.QtGui import QImage
     from PySide6.QtSvg import QSvgRenderer
 
-    svg = icons.ICONS[name].replace('stroke-width="1.75"', f'stroke-width="{stroke}"')
-    renderer = QSvgRenderer(svg.replace("currentColor", color).encode("utf-8"))
+    if stroke is not None:
+        source = source.replace('stroke-width="1.75"', f'stroke-width="{stroke}"')
+    renderer = QSvgRenderer(source.replace("currentColor", color).encode("utf-8"))
     px = max(1, round(size * dpr))
     image = QImage(px, px, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
-    renderer.render(painter, _R(0, 0, px, px))
+    renderer.render(painter, QRectF(0, 0, px, px))
     painter.end()
     pm = QPixmap.fromImage(image)
     pm.setDevicePixelRatio(dpr)
@@ -152,6 +202,57 @@ def draw_ring(widget: QWidget, color: str, radius: float = 4) -> None:
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRoundedRect(QRectF(widget.rect()).adjusted(1, 1, -1, -1), radius - 1, radius - 1)
     p.end()
+
+
+def round_path(r: QRectF, tl: float = 0, tr: float = 0, br: float = 0, bl: float = 0) -> QPainterPath:
+    """Retângulo com raio próprio em cada canto (superior esq./dir., inferior dir./esq.)."""
+    path = QPainterPath()
+    path.moveTo(r.left() + tl, r.top())
+    path.lineTo(r.right() - tr, r.top())
+    if tr:
+        path.arcTo(QRectF(r.right() - 2 * tr, r.top(), 2 * tr, 2 * tr), 90, -90)
+    path.lineTo(r.right(), r.bottom() - br)
+    if br:
+        path.arcTo(QRectF(r.right() - 2 * br, r.bottom() - 2 * br, 2 * br, 2 * br), 0, -90)
+    path.lineTo(r.left() + bl, r.bottom())
+    if bl:
+        path.arcTo(QRectF(r.left(), r.bottom() - 2 * bl, 2 * bl, 2 * bl), 270, -90)
+    path.lineTo(r.left(), r.top() + tl)
+    if tl:
+        path.arcTo(QRectF(r.left(), r.top(), 2 * tl, 2 * tl), 180, -90)
+    path.closeSubpath()
+    return path
+
+
+def paint_control(
+    p: QPainter,
+    rect: QRectF,
+    fill: QColor,
+    edge: QColor | None,
+    bottom: QColor | None = None,
+    radius: float = 4,
+) -> None:
+    """Corpo de controle Fluent: borda de 1 px (``edge``) e borda inferior própria (``bottom``)."""
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    if edge is None:
+        p.setBrush(fill)
+        p.drawRoundedRect(rect, radius, radius)
+        p.restore()
+        return
+    outer = QPainterPath()
+    outer.addRoundedRect(rect, radius, radius)
+    p.fillPath(outer, edge)
+    if bottom is not None:
+        p.save()
+        p.setClipPath(outer)
+        p.fillRect(QRectF(rect.left(), rect.bottom() - 1, rect.width(), 1), bottom)
+        p.restore()
+    inner = QPainterPath()
+    inner.addRoundedRect(rect.adjusted(1, 1, -1, -1), radius - 1, radius - 1)
+    p.fillPath(inner, fill)
+    p.restore()
 
 
 # ---------------------------------------------------------------- rótulos
@@ -252,13 +353,24 @@ class Divider(QFrame):
 # ---------------------------------------------------------------- botões
 
 
+def click_on_enter(button: QAbstractButton, ev) -> bool:
+    """Enter/Return ativa o botão com o foco (como no Windows); o Qt só ativa com Espaço."""
+    if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not ev.isAutoRepeat():
+        if button.isEnabled():
+            button.click()
+        ev.accept()
+        return True
+    return False
+
+
 class _PaintButton(QPushButton):
-    """Base de botões desenhados à mão: hover, pressionado, desabilitado e anel de foco."""
+    """Base de botões desenhados à mão: hover animado, pressionado, desabilitado e anel de foco."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.t = current_tokens()
         self._ring = False
+        self._fade = Fade(self)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
@@ -266,12 +378,19 @@ class _PaintButton(QPushButton):
         self.t = t
         self.update()
 
+    def keyPressEvent(self, ev) -> None:
+        if not click_on_enter(self, ev):
+            super().keyPressEvent(ev)
+
     def enterEvent(self, ev) -> None:
         super().enterEvent(ev)
+        if self.isEnabled():
+            self._fade.to(1.0)
         self.update()
 
     def leaveEvent(self, ev) -> None:
         super().leaveEvent(ev)
+        self._fade.to(0.0)
         self.update()
 
     def focusInEvent(self, ev) -> None:
@@ -295,10 +414,15 @@ class _PaintButton(QPushButton):
                 if self.isEnabled()
                 else Qt.CursorShape.ForbiddenCursor
             )
+            if not self.isEnabled():
+                self._fade.to(0.0, animate=False)
         super().changeEvent(ev)
 
     def hovered(self) -> bool:
         return self.isEnabled() and self.underMouse()
+
+    def hover_amount(self) -> float:
+        return self._fade.value if self.isEnabled() else 0.0
 
     def paint_ring(self) -> None:
         if self._ring and self.hasFocus():
@@ -306,7 +430,7 @@ class _PaintButton(QPushButton):
 
 
 class Button(_PaintButton):
-    """Botão .btn: ``primary`` (36 px), ``secondary`` (32 px, borda) ou ``accent`` (32 px)."""
+    """Botão Fluent de 32 px, raio 4: ``primary`` e ``accent`` (cor de destaque) ou ``secondary``."""
 
     def __init__(
         self,
@@ -323,7 +447,7 @@ class Button(_PaintButton):
         self._timer = QTimer(self)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self.update)
-        self._height = 36 if variant == "primary" else 32
+        self._height = 32
         self._pad = 16 if variant == "primary" else 12
         self.setFixedHeight(self._height)
         self.setFont(qfont(14, 500))
@@ -367,41 +491,40 @@ class Button(_PaintButton):
         return self.sizeHint()
 
     # cores por estado
-    def _colors(self) -> tuple[QColor, QColor | None, QColor]:
+    def _colors(self) -> tuple[QColor, QColor, QColor | None, QColor]:
+        """(fundo, borda, borda inferior, texto) do estado atual."""
         t = self.t
-        v = self._variant
         enabled = self.isEnabled()
-        down = self.isDown()
-        hover = self.hovered()
-        if v in ("primary", "accent"):
-            bg = t["accent_hover"] if (hover or down) else t["accent"]
+        down = self.isDown() and enabled
+        v = self.hover_amount()
+        if self._variant in ("primary", "accent"):
+            bg = theme.mix(t["accent_hover"], t["accent"], v)
             if down:
-                bg = theme.mix("#000000", bg, 0.05)
+                bg = theme.mix("#000000", t["accent_hover"], 0.12)
             fg = t["accent_ink"]
-            border = None
+            bottom = theme.mix("#000000", bg, 0.22)
+            edge = bottom
         else:
-            bg = t["line"] if down else (t["accent_subtle"] if hover else t["surface"])
+            bg = theme.mix(theme.over(t["hover_fill"], t["card"]), t["card"], v)
+            if down:
+                bg = theme.over(t["press_fill"], t["card"])
             fg = t["ink"]
-            border = t["line"]
+            edge = t["line"]
+            bottom = t["stroke_strong"]
         if not enabled:
-            base = t["surface"]
-            bg = theme.mix(t["accent"] if v != "secondary" else t["surface"], base, 0.45)
+            base = t["card"]
+            primary = self._variant != "secondary"
+            bg = theme.mix(t["accent"], base, 0.45) if primary else base
             fg = theme.mix(fg, base, 0.45)
-            border = theme.mix(t["line"], base, 0.45) if border else None
-        return QColor(bg), (QColor(border) if border else None), QColor(fg)
+            edge = theme.mix(t["line"], base, 0.55) if not primary else bg
+            bottom = edge
+        return QColor(bg), QColor(edge), QColor(bottom), QColor(fg)
 
     def paintEvent(self, ev) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        bg, border, fg = self._colors()
-        r = QRectF(self.rect())
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(bg)
-        p.drawRoundedRect(r, 4, 4)
-        if border is not None:
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(border, 1))
-            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 3.5, 3.5)
+        bg, edge, bottom, fg = self._colors()
+        paint_control(p, QRectF(self.rect()), bg, edge, bottom, 4)
         fm = QFontMetrics(self.font())
         tw = fm.horizontalAdvance(self._label)
         lead = self._lead_width()
@@ -471,19 +594,21 @@ class IconButton(_PaintButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         enabled = self.isEnabled()
-        down = self.isDown()
-        hover = self.hovered()
-        bg = None
-        fg = t["ink"] if hover or down else t["ink2"]
-        if down:
-            bg = t["line"]
-        elif hover:
-            bg = t["accent_subtle"]
+        down = self.isDown() and enabled
+        v = self.hover_amount()
+        fg = theme.mix(t["ink"], t["ink2"], v) if not down else t["ink"]
         if not enabled:
-            fg = theme.mix(t["ink2"], t["surface"], 0.35 if self._kind == "mini" else 0.45)
-        if bg:
+            fg = theme.mix(t["ink2"], t["card"], 0.35 if self._kind == "mini" else 0.45)
+        fill = QColor(t["press_fill"] if down else t["hover_fill"])
+        if down:
+            fill.setAlpha(max(fill.alpha(), 1))
+        elif v > 0:
+            fill.setAlphaF(fill.alphaF() * v)
+        else:
+            fill.setAlpha(0)
+        if fill.alpha() > 0:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(bg))
+            p.setBrush(fill)
             p.drawRoundedRect(QRectF(self.rect()), 4, 4)
         pm = pixmap(self._icon_name, fg, 16, _dpr(self))
         p.drawPixmap(QPointF((self.width() - 16) / 2, (self.height() - 16) / 2), pm)
@@ -491,18 +616,27 @@ class IconButton(_PaintButton):
         self.paint_ring()
 
 
-class Checkbox(QCheckBox):
-    """Caixa de seleção no estilo do navegador (accent-color), com o texto ao lado."""
+class Switch(QCheckBox):
+    """Interruptor do Windows 11 (40x20: trilho e bolinha), no lugar da caixa de seleção.
+
+    O texto (``text()``) é o nome acessível; quem desenha o rótulo ao lado é a linha da opção.
+    """
+
+    TRACK_W, TRACK_H = 40, 20
 
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.t = current_tokens()
         self._label = text
         self._ring = False
+        self._fade = Fade(self, 167)  # posição da bolinha (0 = desligado, 1 = ligado)
+        self._hover = Fade(self, FADE_MS)
+        self.setAccessibleName(text)
         self.setFont(qfont(14, 400))
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.setFixedSize(self.TRACK_W + 4, self.TRACK_H + 4)  # 2 px de folga para o anel de foco
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.toggled.connect(self._on_toggled)
 
     def apply_tokens(self, t: dict[str, str]) -> None:
         self.t = t
@@ -511,12 +645,36 @@ class Checkbox(QCheckBox):
     def text(self) -> str:
         return self._label
 
-    def sizeHint(self) -> QSize:
-        fm = QFontMetrics(self.font())
-        return QSize(16 + 8 + fm.horizontalAdvance(self._label) + 2, 21)
+    def knob_position(self) -> float:
+        return self._fade.value
 
-    def minimumSizeHint(self) -> QSize:
-        return self.sizeHint()
+    def _on_toggled(self, on: bool) -> None:
+        self._fade.to(1.0 if on else 0.0, animate=self.isVisible())
+
+    def setChecked(self, on: bool) -> None:
+        super().setChecked(on)
+        self._fade.to(1.0 if on else 0.0, animate=False)
+
+    def hitButton(self, pos: QPoint) -> bool:
+        return self.rect().contains(pos)
+
+    def enterEvent(self, ev) -> None:
+        super().enterEvent(ev)
+        if self.isEnabled():
+            self._hover.to(1.0)
+
+    def leaveEvent(self, ev) -> None:
+        super().leaveEvent(ev)
+        self._hover.to(0.0)
+
+    def changeEvent(self, ev) -> None:
+        if ev.type() == QEvent.Type.EnabledChange:
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor
+                if self.isEnabled()
+                else Qt.CursorShape.ForbiddenCursor
+            )
+        super().changeEvent(ev)
 
     def focusInEvent(self, ev) -> None:
         super().focusInEvent(ev)
@@ -528,58 +686,46 @@ class Checkbox(QCheckBox):
         self._ring = False
         self.update()
 
-    def hitButton(self, pos: QPoint) -> bool:
-        return self.rect().contains(pos)
-
     def paintEvent(self, ev) -> None:
         t = self.t
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        box = QRectF(0.5, (self.height() - 16) / 2 + 0.5, 15, 15)
         enabled = self.isEnabled()
-        if self.isChecked():
-            fill, edge = t["accent"], t["accent"]
-        else:
-            fill, edge = t["surface"], t["ink2"]
+        pos = self._fade.value
+        track = QRectF(2, 2, self.TRACK_W, self.TRACK_H)
+        off_edge = t["ink2"]
+        # desligado: trilho vazio com borda; ligado: trilho preenchido com a cor de destaque
+        fill = theme.mix(t["accent"], t["card"], pos)
+        edge = theme.mix(t["accent"], off_edge, pos)
+        knob = theme.mix(t["accent_ink"], t["ink2"], pos)
         if not enabled:
-            fill = theme.mix(fill, t["surface"], 0.55)
-            edge = theme.mix(edge, t["surface"], 0.55)
-        p.setPen(QPen(QColor(edge), 1))
+            fill = theme.mix(fill, t["card"], 0.45) if pos > 0.5 else t["card"]
+            edge = theme.mix(edge, t["card"], 0.45)
+            knob = theme.mix(knob, t["card"], 0.45)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(edge))
+        p.drawRoundedRect(track, 10, 10)
         p.setBrush(QColor(fill))
-        p.drawRoundedRect(box, 3, 3)
-        if self.isChecked():
-            path = QPainterPath()
-            x0, y0 = box.left(), box.top()
-            path.moveTo(x0 + 3.2, y0 + 7.8)
-            path.lineTo(x0 + 6.2, y0 + 10.8)
-            path.lineTo(x0 + 11.8, y0 + 4.4)
-            ink = t["accent_ink"] if enabled else theme.mix(t["accent_ink"], t["surface"], 0.55)
-            pen = QPen(QColor(ink), 1.8)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(path)
-        color = t["ink"] if enabled else theme.mix(t["ink"], t["surface"], 0.55)
-        p.setFont(self.font())
-        p.setPen(QColor(color))
-        p.drawText(
-            QRectF(24, 0, self.width() - 24, self.height()),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            self._label,
-        )
+        p.drawRoundedRect(track.adjusted(1, 1, -1, -1), 9, 9)
+        radius = 6 + (1 if enabled and self._hover.value > 0.5 else 0)
+        cx = track.left() + 10 + 20 * pos
+        p.setBrush(QColor(knob))
+        p.drawEllipse(QPointF(cx, track.center().y()), radius, radius)
         if self._ring and self.hasFocus():
             p.setPen(QPen(QColor(t["accent"]), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(QRectF(-1, self.height() / 2 - 9, 18, 18), 4, 4)
+            p.drawRoundedRect(QRectF(1, 1, self.TRACK_W + 2, self.TRACK_H + 2), 11, 11)
         p.end()
+
+
+Checkbox = Switch  # nome antigo: as opções booleanas agora são interruptores
 
 
 # ---------------------------------------------------------------- campos
 
 
 class LineField(QLineEdit):
-    """Campo de texto com anel de foco. ``kind``: text | password | number."""
+    """Campo de texto (TextBox do Win11; o foco vem do QSS). ``kind``: text | password | number."""
 
     def __init__(self, kind: str = "text", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -599,11 +745,6 @@ class LineField(QLineEdit):
     def apply_tokens(self, t: dict[str, str]) -> None:
         self.t = t
         self.update()
-
-    def paintEvent(self, ev) -> None:
-        super().paintEvent(ev)
-        if self.hasFocus():
-            draw_ring(self, self.t["accent"])
 
     def keyPressEvent(self, ev) -> None:
         if self.kind == "number" and ev.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
@@ -665,7 +806,7 @@ def _num_text(v: float) -> str:
 
 
 class ComboField(QComboBox):
-    """Select com chevron e anel de foco."""
+    """Select com chevron (a borda inferior de foco vem do QSS)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -688,14 +829,12 @@ class ComboField(QComboBox):
         color = (
             self.t["ink2"]
             if self.isEnabled()
-            else theme.mix(self.t["ink2"], self.t["surface"], 0.55)
+            else theme.mix(self.t["ink2"], self.t["card"], 0.55)
         )
         p = QPainter(self)
         pm = pixmap("chevron-down", color, 16, _dpr(self))
-        p.drawPixmap(QPointF(self.width() - 8 - 16 - 2, (self.height() - 16) / 2), pm)
+        p.drawPixmap(QPointF(self.width() - 12 - 16, (self.height() - 16) / 2), pm)
         p.end()
-        if self.hasFocus():
-            draw_ring(self, self.t["accent"])
 
 
 class ColorField(QPushButton):
@@ -710,6 +849,7 @@ class ColorField(QPushButton):
         self._ring = False
         self.setFixedSize(48, 32)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setToolTip(self._value)
         self.clicked.connect(self.choose)
 
@@ -732,6 +872,10 @@ class ColorField(QPushButton):
         if color.isValid():
             self.set_value(color.name())
 
+    def keyPressEvent(self, ev) -> None:
+        if not click_on_enter(self, ev):
+            super().keyPressEvent(ev)
+
     def focusInEvent(self, ev) -> None:
         super().focusInEvent(ev)
         self._ring = ev.reason() != Qt.FocusReason.MouseFocusReason
@@ -747,14 +891,13 @@ class ColorField(QPushButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         enabled = self.isEnabled()
-        p.setPen(
-            QPen(QColor(t["line"] if enabled else theme.mix(t["line"], t["surface"], 0.55)), 1)
-        )
-        p.setBrush(QColor(t["surface"]))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 3.5, 3.5)
+        edge = t["line"] if enabled else theme.mix(t["line"], t["card"], 0.55)
+        strong = t["stroke_strong"] if enabled else edge
+        fill = theme.mix(theme.over(t["hover_fill"], t["card"]), t["card"], 1.0 if self.underMouse() and enabled else 0.0)
+        paint_control(p, QRectF(self.rect()), QColor(fill), QColor(edge), QColor(strong), 4)
         p.setPen(QPen(QColor(t["line"]), 1))
         p.setBrush(QColor(self._value))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(5.5, 7.5, -5.5, -7.5), 1, 1)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(7.5, 7.5, -7.5, -8.5), 2, 2)
         p.end()
         if self._ring and self.hasFocus():
             draw_ring(self, t["accent"])
@@ -838,17 +981,22 @@ class SearchBox(QLineEdit):
         super().showEvent(ev)
         self._sync_kbd()
 
-    def paintEvent(self, ev) -> None:
-        super().paintEvent(ev)
-        if self.hasFocus():
-            draw_ring(self, self.t["accent"])
+
+# ---------------------------------------------------------------- navegação e linhas de ferramenta
 
 
-# ---------------------------------------------------------------- barra lateral e lista inicial
+def _keyboard_focus(ev) -> bool:
+    return ev.reason() in (
+        Qt.FocusReason.TabFocusReason,
+        Qt.FocusReason.BacktabFocusReason,
+        Qt.FocusReason.ShortcutFocusReason,
+    )
 
 
 class SideItem(QAbstractButton):
-    """Item da barra lateral: ícone de 18 px, nome (peso 500), estados e ``current``."""
+    """Item da navegação: 36 px, raio 4, sem borda; o indicador do item atual é do ``NavContent``."""
+
+    HEIGHT = 36
 
     def __init__(
         self,
@@ -865,8 +1013,9 @@ class SideItem(QAbstractButton):
         self._current = False
         self._off = disabled
         self._ring = False
+        self._fade = Fade(self)
         self.setFont(qfont(14, 500))
-        self.setFixedHeight(32)
+        self.setFixedHeight(self.HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setAccessibleName(text)
@@ -895,23 +1044,26 @@ class SideItem(QAbstractButton):
         return self._text
 
     def sizeHint(self) -> QSize:
-        return QSize(200, 32)
+        return QSize(200, self.HEIGHT)
 
     def enterEvent(self, ev) -> None:
         super().enterEvent(ev)
+        if not self._off:
+            self._fade.to(1.0)
         self.update()
 
     def leaveEvent(self, ev) -> None:
         super().leaveEvent(ev)
+        self._fade.to(0.0)
         self.update()
+
+    def keyPressEvent(self, ev) -> None:
+        if not click_on_enter(self, ev):
+            super().keyPressEvent(ev)
 
     def focusInEvent(self, ev) -> None:
         super().focusInEvent(ev)
-        self._ring = ev.reason() in (
-            Qt.FocusReason.TabFocusReason,
-            Qt.FocusReason.BacktabFocusReason,
-            Qt.FocusReason.ShortcutFocusReason,
-        )
+        self._ring = _keyboard_focus(ev)
         self.update()
 
     def focusOutEvent(self, ev) -> None:
@@ -923,34 +1075,34 @@ class SideItem(QAbstractButton):
         t = self.t
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        hover = self.underMouse() and not self._off
-        down = self.isDown() and not self._off
-        bg = None
-        if self._current:
-            bg = t["accent_subtle"]
-        if hover or down:
-            bg = t["line"] if not self._current or down else t["accent_subtle"]
-            if self._current and hover and not down:
-                bg = t["line"]  # :hover vem depois de [aria-current] só na especificidade igual
-        ink = t["accent"] if self._current else t["ink"]
-        ico = t["accent"] if self._current else t["ink2"]
+        rect = QRectF(self.rect())
+        p.setPen(Qt.PenStyle.NoPen)
+        if not self._off:
+            if self._current:
+                p.setBrush(QColor(t["select_fill"]))
+                p.drawRoundedRect(rect, 4, 4)
+            hover = QColor(t["hover_fill"])
+            if self.isDown():
+                p.setBrush(QColor(t["press_fill"]))
+                p.drawRoundedRect(rect, 4, 4)
+            elif self._fade.value > 0:
+                hover.setAlphaF(hover.alphaF() * self._fade.value)
+                p.setBrush(hover)
+                p.drawRoundedRect(rect, 4, 4)
+        ink = t["ink"]  # item atual e demais: o destaque vem do fundo e do indicador
+        ico = t["ink"] if self._current else t["ink2"]
         if self._off:
-            ink = theme.mix(ink, t["canvas"], 0.6)
-            ico = theme.mix(ico, t["canvas"], 0.6)
-            bg = None
-        if bg:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(bg))
-            p.drawRoundedRect(QRectF(self.rect()), 4, 4)
+            ink = theme.mix(ink, t["base"], 0.6)
+            ico = theme.mix(ico, t["base"], 0.6)
         p.drawPixmap(
-            QPointF(8, (self.height() - 18) / 2), pixmap(self._icon_name, ico, 18, _dpr(self))
+            QPointF(12, (self.height() - 16) / 2), pixmap(self._icon_name, ico, 16, _dpr(self))
         )
         p.setFont(self.font())
         p.setPen(QColor(ink))
         fm = QFontMetrics(self.font())
-        text = fm.elidedText(self._text, Qt.TextElideMode.ElideRight, self.width() - 8 - 18 - 8 - 8)
+        text = fm.elidedText(self._text, Qt.TextElideMode.ElideRight, self.width() - 40 - 12)
         p.drawText(
-            QRectF(34, 0, self.width() - 42, self.height()),
+            QRectF(40, 0, self.width() - 40 - 8, self.height()),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             text,
         )
@@ -959,8 +1111,149 @@ class SideItem(QAbstractButton):
             draw_ring(self, t["accent"])
 
 
+class NavIndicator(QWidget):
+    """Barra de 3x16 px na cor de destaque (raio 2) que marca o item atual da navegação."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.t = current_tokens()
+        self.setFixedSize(3, 16)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def apply_tokens(self, t: dict[str, str]) -> None:
+        self.t = t
+        self.update()
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(self.t["accent"]))
+        p.drawRoundedRect(QRectF(self.rect()), 1.5, 1.5)
+        p.end()
+
+
+class NavContent(QWidget):
+    """Conteúdo rolável da navegação: guarda o indicador, que desliza até o item atual (200 ms)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.indicator = NavIndicator(self)
+        self.indicator.hide()
+        self._item: SideItem | None = None
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(SLIDE_MS)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_value)
+
+    def _on_value(self, v) -> None:
+        self.indicator.move(self.indicator.x(), round(float(v)))
+
+    def indicator_y(self) -> int:
+        return self.indicator.y()
+
+    def sliding(self) -> bool:
+        return self._anim.state() == QVariantAnimation.State.Running
+
+    def _target(self) -> tuple[int, int] | None:
+        item = self._item
+        if item is None:
+            return None
+        lay = self.layout()
+        if lay is not None:
+            lay.activate()
+        return item.x(), item.y() + (item.height() - self.indicator.height()) // 2
+
+    def set_current_item(self, item: SideItem | None, animate: bool = True) -> None:
+        self._item = item
+        target = self._target()
+        if target is None:
+            self._anim.stop()
+            self.indicator.hide()
+            return
+        x, y = target
+        if animate and self.indicator.isVisible() and motion_enabled() and self.isVisible():
+            self._anim.stop()
+            self.indicator.move(x, self.indicator.y())
+            self._anim.setStartValue(float(self.indicator.y()))
+            self._anim.setEndValue(float(y))
+            self._anim.start()
+        else:
+            self._anim.stop()
+            self.indicator.move(x, y)
+        self.indicator.show()
+        self.indicator.raise_()
+
+    def _sync(self) -> None:
+        if self._item is None or self.sliding():
+            return
+        target = self._target()
+        if target is not None:
+            self.indicator.move(*target)
+
+    def resizeEvent(self, ev) -> None:
+        super().resizeEvent(ev)
+        self._sync()
+
+    def showEvent(self, ev) -> None:
+        super().showEvent(ev)
+        self._sync()
+
+    def apply_tokens(self, t: dict[str, str]) -> None:
+        self.indicator.apply_tokens(t)
+
+
+class Card(QFrame):
+    """Cartão: fundo ``card``, borda ``line`` de 1 px e raio 8 (nunca dentro de outro cartão)."""
+
+    RADIUS = 8
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.t = current_tokens()
+        self.setObjectName("Card")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+    def apply_tokens(self, t: dict[str, str]) -> None:
+        self.t = t
+        self.update()
+
+    def paintEvent(self, ev) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setBrush(QColor(self.t["card"]))
+        p.setPen(QPen(QColor(self.t["line"]), 1))
+        p.drawRoundedRect(r, self.RADIUS - 0.5, self.RADIUS - 0.5)
+        p.end()
+
+
+class RowCard(Card):
+    """Cartão com linhas separadas por divisórias de 1 px (padrão das linhas do Configurações)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(1, 1, 1, 1)
+        lay.setSpacing(0)
+        self._lay = lay
+        self.rows: list[QWidget] = []
+
+    def add_row(self, row: QWidget) -> None:
+        if self.rows:
+            self._lay.addWidget(Divider())
+        self._lay.addWidget(row)
+        self.rows.append(row)
+        last = len(self.rows) - 1
+        for i, r in enumerate(self.rows):
+            if hasattr(r, "set_corners"):
+                r.set_corners(i == 0, i == last)
+
+
 class ToolRow(QAbstractButton):
-    """Linha da lista inicial: ícone, nome, descrição de uma linha e, se preciso, selo."""
+    """Linha de ferramenta: ícone de 20 px, nome (14/500) com a descrição (12) e chevron à direita."""
+
+    MIN_HEIGHT = 60
 
     def __init__(
         self,
@@ -977,17 +1270,19 @@ class ToolRow(QAbstractButton):
         self._ring = False
         self._narrow = False
         self._name = name
+        self._top = self._bottom = False
+        self._fade = Fade(self)
         self.setAccessibleName(name)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        self.setMinimumHeight(45)
+        self.setMinimumHeight(self.MIN_HEIGHT)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         dim = 0.6 if disabled else 1.0
         self.icon_lbl = QLabel()
-        self.icon_lbl.setFixedSize(24, 18)
+        self.icon_lbl.setFixedSize(20, 20)
         self.icon_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._icon_name = icon_name
-        self.name_lbl = ElidedLabel(name, 14, 500, "ink", 21, dim=dim)
-        self.desc_lbl = ElidedLabel(description or "", 13, 400, "ink2", 20, dim=dim)
+        self.name_lbl = ElidedLabel(name, 14, 500, "ink", 20, dim=dim)
+        self.desc_lbl = ElidedLabel(description or "", 12, 400, "ink2", 16, dim=dim)
         self.badge_lbl = None
         if disabled:
             self.badge_lbl = QLabel(badge)
@@ -996,13 +1291,26 @@ class ToolRow(QAbstractButton):
             self.badge_lbl.setFixedHeight(20)
             self.badge_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self.badge_lbl.setPalette(self._badge_palette())
+        self.chevron_lbl = QLabel()
+        self.chevron_lbl.setFixedSize(16, 16)
+        self.chevron_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.chevron_lbl.setVisible(not disabled)
         for w in (self.name_lbl, self.desc_lbl):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._grid = QGridLayout(self)
-        self._grid.setContentsMargins(8, 6, 8, 7)
-        self._grid.setHorizontalSpacing(12)
-        self._grid.setVerticalSpacing(0)
-        self._layout_items()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(16, 12, 16, 12)
+        row.setSpacing(16)
+        row.addWidget(self.icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        texts = QVBoxLayout()
+        texts.setContentsMargins(0, 0, 0, 0)
+        texts.setSpacing(0)
+        texts.addWidget(self.name_lbl)
+        texts.addWidget(self.desc_lbl)
+        row.addLayout(texts, 1)
+        if self.badge_lbl is not None:
+            row.addWidget(self.badge_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.chevron_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._set_desc_mode()
         self._paint_icon()
         if disabled:
             self.setCursor(Qt.CursorShape.ForbiddenCursor)
@@ -1018,50 +1326,28 @@ class ToolRow(QAbstractButton):
     def _paint_icon(self) -> None:
         color = self.t["ink2"]
         if self._off:
-            color = theme.mix(color, self.t["surface"], 0.6)
-        self.icon_lbl.setPixmap(pixmap(self._icon_name, color, 18, _dpr(self)))
+            color = theme.mix(color, self.t["card"], 0.6)
+        dpr = _dpr(self)
+        self.icon_lbl.setPixmap(pixmap(self._icon_name, color, 20, dpr))
+        self.chevron_lbl.setPixmap(pixmap("chevron-right", self.t["ink2"], 16, dpr))
+
+    def set_corners(self, top: bool, bottom: bool) -> None:
+        """Linhas nas pontas do cartão arredondam o fundo de hover junto com o cartão."""
+        self._top, self._bottom = top, bottom
+        self.update()
 
     def set_narrow(self, narrow: bool) -> None:
         if narrow != self._narrow:
             self._narrow = narrow
-            self._layout_items()
+            self._set_desc_mode()
 
-    def _layout_items(self) -> None:
-        g = self._grid
-        for w in (self.icon_lbl, self.name_lbl, self.desc_lbl, self.badge_lbl):
-            if w is not None:
-                g.removeWidget(w)
-        al = Qt.AlignmentFlag.AlignVCenter
-        g.setVerticalSpacing(12 if self._narrow else 0)
-        if self._narrow:
-            self.name_lbl.setMinimumWidth(0)
-            self.name_lbl.setMaximumWidth(16777215)
-            self.name_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            self.desc_lbl.setWordWrap(True)
-            self.desc_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            g.addWidget(self.icon_lbl, 0, 0, alignment=al)
-            g.addWidget(self.name_lbl, 0, 1, alignment=al)
-            if self.badge_lbl is not None:
-                g.addWidget(self.badge_lbl, 0, 2, alignment=al)
-            g.addWidget(self.desc_lbl, 1, 1, 1, 2)
-            g.setColumnStretch(1, 1)
-            g.setColumnStretch(2, 0)
-            g.setColumnStretch(3, 0)
-        else:
-            self.desc_lbl.setWordWrap(False)
-            self.desc_lbl.setFixedHeight(20)
-            self.setMinimumHeight(45)
-            self.desc_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            self.name_lbl.setFixedWidth(220)
-            self.name_lbl.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            g.addWidget(self.icon_lbl, 0, 0, alignment=al)
-            g.addWidget(self.name_lbl, 0, 1, alignment=al)
-            g.addWidget(self.desc_lbl, 0, 2, alignment=al)
-            if self.badge_lbl is not None:
-                g.addWidget(self.badge_lbl, 0, 3, alignment=al)
-            g.setColumnStretch(1, 0)
-            g.setColumnStretch(2, 1)
-            g.setColumnStretch(3, 0)
+    def _set_desc_mode(self) -> None:
+        """Largo: descrição de uma linha, cortada com reticências. Estreito: quebra em linhas."""
+        self.desc_lbl.setWordWrap(self._narrow)
+        self.desc_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        if not self._narrow:
+            self.desc_lbl.setFixedHeight(16)
+            self.setMinimumHeight(self.MIN_HEIGHT)
         self._fit_desc()
         self.updateGeometry()
 
@@ -1069,15 +1355,19 @@ class ToolRow(QAbstractButton):
         """No modo estreito a descrição quebra linhas: ajusta a altura da linha ao texto."""
         if not self._narrow:
             return
-        width = max(40, self.width() - 16 - 24 - 12)
+        extra = 16 + 20 + 16 + 16 + 16  # margens, ícone, espaços e chevron
+        if self.badge_lbl is not None:
+            extra += self.badge_lbl.sizeHint().width() + 16
+        width = max(40, self.width() - extra)
         fm = QFontMetrics(self.desc_lbl.font())
         lines_h = fm.boundingRect(
             0, 0, width, 10000, int(Qt.TextFlag.TextWordWrap), self.desc_lbl.text()
         ).height()
-        h = max(20, lines_h)
-        if h != self.desc_lbl.height() or self.minimumHeight() != 6 + 21 + 12 + h + 7:
+        h = max(16, lines_h)
+        want = 12 + 20 + h + 12
+        if h != self.desc_lbl.height() or self.minimumHeight() != max(self.MIN_HEIGHT, want):
             self.desc_lbl.setFixedHeight(h)
-            self.setMinimumHeight(6 + 21 + 12 + h + 7)
+            self.setMinimumHeight(max(self.MIN_HEIGHT, want))
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
@@ -1094,19 +1384,22 @@ class ToolRow(QAbstractButton):
 
     def enterEvent(self, ev) -> None:
         super().enterEvent(ev)
+        if not self._off:
+            self._fade.to(1.0)
         self.update()
 
     def leaveEvent(self, ev) -> None:
         super().leaveEvent(ev)
+        self._fade.to(0.0)
         self.update()
+
+    def keyPressEvent(self, ev) -> None:
+        if not click_on_enter(self, ev):
+            super().keyPressEvent(ev)
 
     def focusInEvent(self, ev) -> None:
         super().focusInEvent(ev)
-        self._ring = ev.reason() in (
-            Qt.FocusReason.TabFocusReason,
-            Qt.FocusReason.BacktabFocusReason,
-            Qt.FocusReason.ShortcutFocusReason,
-        )
+        self._ring = _keyboard_focus(ev)
         self.update()
 
     def focusOutEvent(self, ev) -> None:
@@ -1114,25 +1407,32 @@ class ToolRow(QAbstractButton):
         self._ring = False
         self.update()
 
+    def _shape(self) -> QPainterPath:
+        r = Card.RADIUS - 1  # o cartão tem 1 px de borda
+        return round_path(
+            QRectF(self.rect()),
+            tl=r if self._top else 0,
+            tr=r if self._top else 0,
+            br=r if self._bottom else 0,
+            bl=r if self._bottom else 0,
+        )
+
     def paintEvent(self, ev) -> None:
         t = self.t
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        body = QRectF(0, 0, self.width(), self.height() - 1)
-        if not self._off and (self.isDown() or self.underMouse()):
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(t["line"] if self.isDown() else t["accent_subtle"]))
-            p.drawRoundedRect(body, 4, 4)
-        p.setPen(QPen(QColor(t["line"]), 1))
-        p.drawLine(QPointF(0, self.height() - 0.5), QPointF(self.width(), self.height() - 0.5))
-        p.end()
+        if not self._off:
+            if self.isDown():
+                p.fillPath(self._shape(), QColor(t["press_fill"]))
+            elif self._fade.value > 0:
+                fill = QColor(t["hover_fill"])
+                fill.setAlphaF(fill.alphaF() * self._fade.value)
+                p.fillPath(self._shape(), fill)
         if self._ring and self.hasFocus():
-            q = QPainter(self)
-            q.setRenderHint(QPainter.RenderHint.Antialiasing)
-            q.setPen(QPen(QColor(t["accent"]), 2))
-            q.setBrush(Qt.BrushStyle.NoBrush)
-            q.drawRoundedRect(body.adjusted(1, 1, -1, -1), 3, 3)
-            q.end()
+            p.setPen(QPen(QColor(t["accent"]), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 4, 4)
+        p.end()
 
 
 class LinkLabel(QLabel):
@@ -1169,35 +1469,154 @@ class LinkLabel(QLabel):
         super().mouseReleaseEvent(ev)
 
 
+class OverlayBar(QWidget):
+    """Barra de rolagem overlay: 2 px, só aparece ao rolar ou com o mouse, e cresce para 6 px."""
+
+    HIT = 12  # largura da faixa que recebe o mouse
+    IDLE_W, HOT_W = 2, 6
+    HIDE_MS = 900
+
+    def __init__(self, scroll: QScrollArea) -> None:
+        super().__init__(scroll)
+        self.t = current_tokens()
+        self._real = scroll.verticalScrollBar()
+        self._hot = Fade(self, FADE_MS)  # 0 = fina, 1 = larga
+        self._shown = Fade(self, 167)  # 0 = invisível, 1 = visível
+        self._drag_off: int | None = None
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.setInterval(self.HIDE_MS)
+        self._hide_timer.timeout.connect(self._maybe_hide)
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setFixedWidth(self.HIT)
+        self.hide()
+
+    def apply_tokens(self, t: dict[str, str]) -> None:
+        self.t = t
+        self.update()
+
+    def visible_amount(self) -> float:
+        return self._shown.value
+
+    def poke(self) -> None:
+        """Mostra a barra e agenda o desaparecimento (chamada ao rolar)."""
+        if not self.isVisible():
+            return
+        self._shown.to(1.0)
+        self._hide_timer.start()
+
+    def _maybe_hide(self) -> None:
+        if self._drag_off is not None or self.underMouse():
+            self._hide_timer.start()
+            return
+        self._shown.to(0.0)
+
+    # geometria do puxador
+    def _handle(self) -> QRectF:
+        real = self._real
+        span = real.maximum() - real.minimum()
+        h = self.height() - 4
+        total = span + real.pageStep()
+        length = max(32.0, h * real.pageStep() / total) if total > 0 else h
+        length = min(length, h)
+        frac = (real.value() - real.minimum()) / span if span > 0 else 0.0
+        top = 2 + frac * (h - length)
+        w = self.IDLE_W + (self.HOT_W - self.IDLE_W) * self._hot.value
+        return QRectF(self.width() - 2 - w, top, w, length)
+
+    def enterEvent(self, ev) -> None:
+        super().enterEvent(ev)
+        self._shown.to(1.0)
+        self._hot.to(1.0)
+
+    def leaveEvent(self, ev) -> None:
+        super().leaveEvent(ev)
+        if self._drag_off is None:
+            self._hot.to(0.0)
+        self._hide_timer.start()
+
+    def mousePressEvent(self, ev) -> None:
+        if ev.button() != Qt.MouseButton.LeftButton:
+            return
+        y = ev.position().y()
+        h = self._handle()
+        if h.top() <= y <= h.bottom():
+            self._drag_off = round(y - h.top())
+        else:
+            step = self._real.pageStep()
+            self._real.setValue(self._real.value() + (step if y > h.bottom() else -step))
+        self.update()
+
+    def mouseMoveEvent(self, ev) -> None:
+        if self._drag_off is None:
+            return
+        real = self._real
+        span = real.maximum() - real.minimum()
+        h = self._handle()
+        room = (self.height() - 4) - h.height()
+        if room <= 0 or span <= 0:
+            return
+        top = ev.position().y() - self._drag_off - 2
+        real.setValue(round(real.minimum() + max(0.0, min(1.0, top / room)) * span))
+
+    def mouseReleaseEvent(self, ev) -> None:
+        self._drag_off = None
+        if not self.underMouse():
+            self._hot.to(0.0)
+        self.update()
+
+    def wheelEvent(self, ev) -> None:
+        ev.ignore()  # a área de rolagem trata a roda
+
+    def paintEvent(self, ev) -> None:
+        alpha = self._shown.value
+        if alpha <= 0.01:
+            return
+        color = QColor(self.t["ink2"])
+        color.setAlphaF(0.5 * alpha + (0.2 * alpha if self._hot.value > 0.5 else 0))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        r = self._handle()
+        radius = min(r.width() / 2, 3.0)
+        p.drawRoundedRect(r, radius, radius)
+        p.end()
+
+
 class OverlayScroll(QScrollArea):
     """QScrollArea com barra de rolagem fina que flutua sobre o conteúdo (não ocupa largura)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.t = current_tokens()
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)
+        self.viewport().setAutoFillBackground(False)  # deixa a camada de fundo aparecer
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._bar = QScrollBar(Qt.Orientation.Vertical, self)
+        self._bar = OverlayBar(self)
         real = self.verticalScrollBar()
         real.rangeChanged.connect(self._range)
-        real.valueChanged.connect(self._bar.setValue)
-        self._bar.valueChanged.connect(real.setValue)
-        self._bar.hide()
+        real.valueChanged.connect(self._on_value)
+
+    def apply_tokens(self, t: dict[str, str]) -> None:
+        self.t = t
+        self._bar.apply_tokens(t)
+
+    def _on_value(self, _value: int) -> None:
+        self._bar.update()
+        self._bar.poke()
 
     def _range(self, lo: int, hi: int) -> None:
-        real = self.verticalScrollBar()
-        self._bar.setRange(lo, hi)
-        self._bar.setPageStep(real.pageStep())
-        self._bar.setSingleStep(real.singleStep())
         self._bar.setVisible(hi > lo)
         self._bar.raise_()
+        self._bar.update()
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
-        self._bar.setGeometry(self.width() - 12, 0, 12, self.height())
-        real = self.verticalScrollBar()
-        self._bar.setPageStep(real.pageStep())
+        self._bar.setGeometry(self.width() - OverlayBar.HIT, 0, OverlayBar.HIT, self.height())
         self._bar.raise_()
 
 
@@ -1268,7 +1687,7 @@ class Strip(QFrame):
 
 
 class DropZone(QFrame):
-    """Zona tracejada de soltar arquivos (borda ink-2; ``over`` usa accent-subtle/accent)."""
+    """Zona tracejada de soltar arquivos, raio 8 (borda ink-2; ``over`` usa accent-subtle/accent)."""
 
     files_dropped = Signal(list)
 
@@ -1329,17 +1748,17 @@ class DropZone(QFrame):
         t = self.t
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        bg = t["accent_subtle"] if self._over else t["canvas"]
+        bg = t["accent_subtle"] if self._over else t["base"]
         edge = t["accent"] if self._over else t["ink2"]
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(bg))
-        p.drawRoundedRect(r, 6, 6)
+        p.drawRoundedRect(r, 8, 8)
         pen = QPen(QColor(edge), 1)
-        pen.setDashPattern([3, 3])
+        pen.setDashPattern([4, 4])
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(r, 6, 6)
+        p.drawRoundedRect(r, 8, 8)
         p.end()
 
 
@@ -1347,7 +1766,7 @@ MIME_ROW = "application/x-livreconvert-row"
 
 
 class FileRow(QWidget):
-    """Linha da lista de arquivos (``.file``): alça, índice, nome, tamanho e botões."""
+    """Linha da lista de arquivos (dentro de um cartão): alça, índice, nome, tamanho e botões."""
 
     def __init__(
         self,
@@ -1370,9 +1789,10 @@ class FileRow(QWidget):
         self._press: QPoint | None = None
         self.draggable = multiple and count > 1 and not busy
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setFixedHeight(40)
+        self.last = False
+        self.setFixedHeight(48)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 4, 4, 5)
+        lay.setContentsMargins(16, 8, 8, 8)
         lay.setSpacing(8)
         self.grip = None
         if multiple and count > 1:
@@ -1467,8 +1887,9 @@ class FileRow(QWidget):
         p = QPainter(self)
         if self.dragging:
             p.setOpacity(0.45)
-        p.setPen(QPen(QColor(t["line"]), 1))
-        p.drawLine(QPointF(0, self.height() - 0.5), QPointF(self.width(), self.height() - 0.5))
+        if not self.last:
+            p.setPen(QPen(QColor(t["line"]), 1))
+            p.drawLine(QPointF(0, self.height() - 0.5), QPointF(self.width(), self.height() - 0.5))
         if self.mark:
             p.setOpacity(1.0)
             p.setPen(Qt.PenStyle.NoPen)
@@ -1497,7 +1918,8 @@ class FileList(QWidget):
             r.setParent(None)
             r.deleteLater()
         self.rows = rows
-        for r in rows:
+        for i, r in enumerate(rows):
+            r.last = i == len(rows) - 1
             self._lay.addWidget(r)
 
     def _target(self, pos: QPoint) -> tuple[int, str] | None:
@@ -1573,7 +1995,13 @@ class Ruler(QWidget):
         self._anim.setStartValue(0.0)
         self._anim.setEndValue(self.fraction)
         self._anim.valueChanged.connect(self._on_value)
-        QTimer.singleShot(0, self._anim.start)
+        QTimer.singleShot(0, self, self._start)  # com contexto: não dispara se a régua morrer antes
+
+    def _start(self) -> None:
+        if motion_enabled():
+            self._anim.start()
+        else:
+            self._on_value(self.fraction)
 
     def _on_value(self, v) -> None:
         self._shown = float(v)

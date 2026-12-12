@@ -60,7 +60,11 @@ def shutdown_pool(timeout_ms: int = 3000) -> bool:
 
 
 def configure_app(app: QApplication) -> str:
-    """Nome, ícone, estilo Fusion, fonte da família empacotada e tamanho base de 14 px."""
+    """Nome, ícone, estilo Fusion, fonte da família empacotada e tamanho base de 14 px.
+
+    O visual de app do Windows 11 (camadas, controles Fluent) é desenhado em ``widgets``/``window``
+    e em ``theme.stylesheet``; o Fusion só serve de base para o que não é desenhado à mão.
+    """
     QCoreApplication.setOrganizationName(APP_NAME)
     QCoreApplication.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
@@ -72,6 +76,7 @@ def configure_app(app: QApplication) -> str:
     font = QFont(family)
     font.setFamilies([family, *theme.FONT_FALLBACKS])
     font.setPixelSize(14)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)  # texto suave, como no Win11
     app.setFont(font)
     return family
 

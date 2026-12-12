@@ -11,13 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QRectF, QSettings, QSize, Qt, QUrl, Slot
+from PySide6.QtCore import QEasingCurve, QRectF, QSettings, QSize, Qt, QUrl, QVariantAnimation, Slot
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
     QGuiApplication,
     QKeySequence,
     QPainter,
+    QPainterPath,
     QPen,
     QShortcut,
 )
@@ -26,7 +27,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -38,25 +38,27 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..api.catalog import build_catalog
 from ..desktop import sanitize_filename
-from . import theme, widgets
+from . import theme, widgets, winchrome
 from .widgets import (
     Button,
-    Checkbox,
+    Card,
     ColorField,
     ComboField,
-    Divider,
     FileList,
     FileRow,
     IconButton,
     LineField,
     LinkLabel,
+    NavContent,
     OverlayScroll,
     ProgressBar,
+    RowCard,
     Ruler,
     SearchBox,
     SideItem,
     StatBlock,
     Strip,
+    Switch,
     TLabel,
     ToolRow,
     collect_themed,
@@ -78,6 +80,7 @@ THEME_INFO = {
 }
 GITHUB_URL = "https://github.com/RenanGoncalez08/livreconvert"
 MAX_INNER = 880
+CONTROL_WIDTH = 240  # campos e seletores das linhas de opção (200 a 280 px)
 
 
 def _group_list(tools: list[dict]) -> list[tuple[str, str]]:
@@ -141,6 +144,10 @@ class Brand(QAbstractButton):
         self.t = t
         self.update()
 
+    def keyPressEvent(self, ev) -> None:
+        if not widgets.click_on_enter(self, ev):
+            super().keyPressEvent(ev)
+
     def focusInEvent(self, ev) -> None:
         super().focusInEvent(ev)
         self._ring = ev.reason() != Qt.FocusReason.MouseFocusReason
@@ -201,7 +208,7 @@ class Topbar(QWidget):
         self._layout()
 
     def _layout(self) -> None:
-        h = self.HEIGHT - 1  # a borda de baixo ocupa 1 px
+        h = self.HEIGHT  # sem borda: a separação vem das camadas
         pad = 16
         x = pad
         if self.narrow:
@@ -237,8 +244,9 @@ class Sidebar(QFrame):
         self.win = window
         self.items: dict[str, SideItem] = {}
         self.home_item: SideItem | None = None
+        self.content: NavContent | None = None
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 1, 0)  # 1 px = borda direita
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         self.scroll = OverlayScroll()
         outer.addWidget(self.scroll, 1)
@@ -267,10 +275,10 @@ class Sidebar(QFrame):
 
     def rebuild(self) -> None:
         win = self.win
-        content = QWidget()
+        content = NavContent()
         content.setObjectName("SideContent")
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(8, 12, 8, 12)
+        lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(0)
         self.items = {}
         home = SideItem("Todas as ferramentas", "layout-grid")
@@ -304,7 +312,7 @@ class Sidebar(QFrame):
                 self.items[tool["id"]] = item
                 lay.addWidget(item)
                 if i != len(tools) - 1:
-                    lay.addSpacing(1)
+                    lay.addSpacing(2)
         if not any_item and win.catalog:
             empty = TLabel("Nenhuma ferramenta encontrada.", 14, 400, "ink2", 21)
             empty.setContentsMargins(8, 0, 8, 0)
@@ -314,26 +322,112 @@ class Sidebar(QFrame):
             wl.addWidget(empty)
             lay.addWidget(wrap)
         lay.addStretch(1)
+        self.content = content
         old = self.scroll.takeWidget()
         self.scroll.setWidget(content)
         if old is not None:
             old.deleteLater()
         for w in collect_themed(content):
             w.apply_tokens(widgets.current_tokens())
+        content.set_current_item(self.current_item(), animate=False)
+
+    def current_item(self) -> SideItem | None:
+        if self.home_item is not None and self.home_item.is_current():
+            return self.home_item
+        for item in self.items.values():
+            if item.is_current():
+                return item
+        return None
 
     def set_current(self, tool_id: str | None) -> None:
+        """Marca o item atual; o indicador desliza até ele (sem animar se os efeitos estão off)."""
         if self.home_item is not None:
             self.home_item.set_current(tool_id is None)
         for tid, item in self.items.items():
             if not item.is_off():
                 item.set_current(tid == tool_id)
+        content = self.content
+        if content is not None and shiboken6.isValid(content):
+            item = self.current_item()
+            content.set_current_item(item)
+            if item is not None and item.isVisible():
+                self.scroll.ensureWidgetVisible(item, 0, 24)
+
+    def set_drawer(self, drawer: bool) -> None:
+        """Na gaveta (modo estreito) a navegação ganha borda à direita, por estar sobre o conteúdo."""
+        if self.property("drawer") != drawer:
+            self.setProperty("drawer", drawer)
+            self.style().unpolish(self)
+            self.style().polish(self)
 
     def visible_ids(self) -> list[str]:
         return list(self.items)
 
 
+class LayerPanel(QWidget):
+    """Camada de conteúdo (Win11): um tom acima da base, borda de 1 px e raio 8 só no canto superior esquerdo."""
+
+    RADIUS = 8
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("Main")
+        self.t = widgets.current_tokens()
+        self._flat = False
+
+    def apply_margins(self) -> None:
+        """A borda ocupa 1 px em cima e à esquerda, a menos que a camada ocupe a janela toda."""
+        lay = self.layout()
+        if lay is None:
+            return
+        if self._flat:
+            lay.setContentsMargins(0, 0, 0, 0)
+        else:
+            lay.setContentsMargins(1, 1, 0, 0)
+
+    def set_flat(self, flat: bool) -> None:
+        """Modo estreito: a camada vai de borda a borda, sem canto arredondado nem borda."""
+        if flat != self._flat:
+            self._flat = flat
+            self.apply_margins()
+            self.update()
+
+    def is_flat(self) -> bool:
+        return self._flat
+
+    def apply_tokens(self, t: dict[str, str]) -> None:
+        self.t = t
+        self.update()
+
+    def paintEvent(self, ev) -> None:
+        t = self.t
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), QColor(t["base"]))
+        if self._flat:
+            p.fillRect(self.rect(), QColor(t["layer"]))
+            p.end()
+            return
+        r = self.RADIUS
+        fill = widgets.round_path(QRectF(0, 0, w, h), tl=r)
+        p.fillPath(fill, QColor(t["layer"]))
+        edge = QPainterPath()
+        edge.moveTo(0.5, h)
+        edge.lineTo(0.5, r + 0.5)
+        edge.arcTo(QRectF(0.5, 0.5, 2 * r - 1, 2 * r - 1), 180, -90)
+        edge.lineTo(w, 0.5)
+        p.setPen(QPen(QColor(t["line"]), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(edge)
+        p.end()
+
+
 class Shell(QWidget):
-    """Área abaixo da barra superior: barra lateral fixa (largo) ou gaveta sobre o conteúdo (estreito)."""
+    """Área abaixo da barra superior: navegação fixa (largo) ou gaveta deslizante sobre o conteúdo (estreito)."""
+
+    NAV_WIDTH = 248
+    DRAWER_MAX = 300
 
     def __init__(self, sidebar: QWidget, main: QWidget, backdrop: QWidget) -> None:
         super().__init__()
@@ -344,11 +438,36 @@ class Shell(QWidget):
             w.setParent(self)
         self.narrow = False
         self.drawer_open = False
+        self._progress = 0.0  # 0 = gaveta fechada, 1 = aberta
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(widgets.SLIDE_MS)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_progress)
+        self._anim.finished.connect(self._place)
+        self._place()
+
+    def drawer_progress(self) -> float:
+        return self._progress
+
+    def _on_progress(self, v) -> None:
+        self._progress = float(v)
         self._place()
 
     def set_state(self, narrow: bool, drawer_open: bool) -> None:
         self.narrow = narrow
         self.drawer_open = drawer_open and narrow
+        target = 1.0 if self.drawer_open else 0.0
+        if not narrow or not self.isVisible() or not widgets.motion_enabled():
+            self._anim.stop()
+            self._progress = target
+        elif target != self._progress and not (
+            self._anim.state() == QVariantAnimation.State.Running
+            and float(self._anim.endValue()) == target
+        ):
+            self._anim.stop()
+            self._anim.setStartValue(self._progress)
+            self._anim.setEndValue(target)
+            self._anim.start()
         self._place()
 
     def resizeEvent(self, ev) -> None:
@@ -358,30 +477,44 @@ class Shell(QWidget):
     def _place(self) -> None:
         w, h = self.width(), self.height()
         if not self.narrow:
-            self.sidebar.setGeometry(0, 0, 248, h)
+            self.sidebar.setGeometry(0, 0, self.NAV_WIDTH, h)
             self.sidebar.show()
-            self.main.setGeometry(248, 0, max(0, w - 248), h)
+            self.main.setGeometry(self.NAV_WIDTH, 0, max(0, w - self.NAV_WIDTH), h)
             self.backdrop.hide()
             return
         self.main.setGeometry(0, 0, w, h)
-        width = min(300, int(w * 0.86))
-        self.sidebar.setGeometry(0, 0, width, h)
+        width = min(self.DRAWER_MAX, int(w * 0.86))
+        shown = self.drawer_open or self._progress > 0
+        self.sidebar.setGeometry(round(-width * (1 - self._progress)), 0, width, h)
         self.backdrop.setGeometry(0, 0, w, h)
-        self.sidebar.setVisible(self.drawer_open)
-        self.backdrop.setVisible(self.drawer_open)
-        if self.drawer_open:
+        if hasattr(self.backdrop, "set_progress"):
+            self.backdrop.set_progress(self._progress)
+        self.sidebar.setVisible(shown)
+        self.backdrop.setVisible(shown)
+        if shown:
             self.backdrop.raise_()
             self.sidebar.raise_()
 
 
 class Backdrop(QWidget):
+    """Escurece o conteúdo atrás da gaveta (preto a 40%, que acompanha o deslize)."""
+
     clicked = None
 
     def __init__(self, on_click) -> None:
         super().__init__()
         self.setObjectName("Backdrop")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._on_click = on_click
+        self._progress = 0.0
+
+    def set_progress(self, p: float) -> None:
+        self._progress = max(0.0, min(1.0, p))
+        self.update()
+
+    def paintEvent(self, ev) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, round(102 * self._progress)))
+        painter.end()
 
     def mousePressEvent(self, ev) -> None:
         self._on_click()
@@ -406,7 +539,7 @@ def page_head(title: str, description: str) -> QWidget:
 
 
 class HomeScreen(QWidget):
-    """Início: todas as ferramentas agrupadas, em linhas (nunca em cards)."""
+    """Início: cada grupo é um cartão com uma linha por ferramenta (ícone, nome, descrição, chevron)."""
 
     def __init__(self, window: MainWindow, warning: str | None = None) -> None:
         super().__init__()
@@ -414,6 +547,7 @@ class HomeScreen(QWidget):
         self.win = window
         self.bar = None
         self.rows: dict[str, ToolRow] = {}
+        self.cards: dict[str, RowCard] = {}
         self._narrow = window.narrow
         self.lay = QVBoxLayout(self)
         self.lay.setSpacing(0)
@@ -449,8 +583,10 @@ class HomeScreen(QWidget):
         while self.list_lay.count():
             item = self.list_lay.takeAt(0)
             if item.widget() is not None:
+                item.widget().hide()
                 item.widget().deleteLater()
         self.rows = {}
+        self.cards = {}
         total = 0
         for gid, glabel in _group_list(win.catalog):
             tools = [t for t in win.catalog if t["group"] == gid and win.matches(t)]
@@ -460,14 +596,10 @@ class HomeScreen(QWidget):
             group = QWidget()
             gl = QVBoxLayout(group)
             gl.setContentsMargins(0, 0, 0, 24)
-            gl.setSpacing(0)
-            h2 = TLabel(glabel, 16, 600, "ink", 24)
-            head = QWidget()
-            hl = QVBoxLayout(head)
-            hl.setContentsMargins(0, 0, 0, 8)
-            hl.addWidget(h2)
-            gl.addWidget(head)
-            gl.addWidget(Divider())
+            gl.setSpacing(8)
+            gl.addWidget(TLabel(glabel, 16, 600, "ink", 24))
+            card = RowCard()
+            card.setObjectName(f"group-{gid}")
             for tool in tools:
                 disabled = win.tool_disabled(tool)
                 row = ToolRow(tool["name"], tool.get("description", ""), tool["icon"], disabled)
@@ -476,7 +608,9 @@ class HomeScreen(QWidget):
                 if not disabled:
                     row.clicked.connect(lambda _=False, tid=tool["id"]: win.open_tool(tid))
                 self.rows[tool["id"]] = row
-                gl.addWidget(row)
+                card.add_row(row)
+            self.cards[gid] = card
+            gl.addWidget(card)
             self.list_lay.addWidget(group)
         self.empty.setVisible(total == 0 and bool(win.catalog))
         for w in collect_themed(self.list_box):
@@ -552,19 +686,13 @@ class ToolScreen(QWidget):
     # ---- construção
 
     def _section(self, title: str) -> tuple[QWidget, QVBoxLayout]:
+        """Seção: título de 16 px e, abaixo, o conteúdo (zona de soltar ou cartão)."""
         sec = QWidget()
-        outer = QVBoxLayout(sec)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        outer.addWidget(Divider())
-        body = QWidget()
-        bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 24, 0, 24)
+        bl = QVBoxLayout(sec)
+        bl.setContentsMargins(0, 0, 0, 24)
         bl.setSpacing(0)
-        h2 = TLabel(title, 16, 600, "ink", 24)
-        bl.addWidget(h2)
-        bl.addSpacing(12)
-        outer.addWidget(body)
+        bl.addWidget(TLabel(title, 16, 600, "ink", 24))
+        bl.addSpacing(8)
         return sec, bl
 
     def _build_files_section(self) -> None:
@@ -614,10 +742,14 @@ class ToolScreen(QWidget):
         lw = QVBoxLayout(self.list_wrap)
         lw.setContentsMargins(0, 12, 0, 0)
         lw.setSpacing(0)
-        lw.addWidget(Divider())
+        self.file_card = Card()
+        fc = QVBoxLayout(self.file_card)
+        fc.setContentsMargins(1, 1, 1, 1)
+        fc.setSpacing(0)
         self.file_list = FileList()
         self.file_list.reordered.connect(self.move)
-        lw.addWidget(self.file_list)
+        fc.addWidget(self.file_list)
+        lw.addWidget(self.file_card)
         bl.addWidget(self.list_wrap)
         self.empty_lbl = TLabel("Nenhum arquivo selecionado.", 13, 400, "ink2", 20)
         empty_wrap = QWidget()
@@ -639,60 +771,27 @@ class ToolScreen(QWidget):
         if not self.options:
             return
         self.opts_section, bl = self._section("Opções")
-        self.form = QWidget()
-        self.grid = QGridLayout(self.form)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(24)
-        self.grid.setVerticalSpacing(16)
+        self.form = RowCard()  # um cartão "Opções"; cada opção é uma linha (sem cartão dentro de cartão)
         self.field_boxes: list[tuple[dict, QWidget]] = []
-        self._spacer: QWidget | None = None
         for o in self.options:
-            self.field_boxes.append((o, self._build_field(o)))
+            box = self._build_field(o)
+            self.field_boxes.append((o, box))
+            self.form.add_row(box)
         bl.addWidget(self.form)
-        self._place_fields()
         self.lay.addWidget(self.opts_section)
 
-    def _place_fields(self) -> None:
-        cols = 1 if self._narrow else 2
-        for _, box in self.field_boxes:
-            self.grid.removeWidget(box)
-        row = col = 0
-        for o, box in self.field_boxes:
-            if o.get("type") == "checkbox" or cols == 1:
-                if col != 0:
-                    row += 1
-                    col = 0
-                self.grid.addWidget(box, row, 0, 1, cols)
-                row += 1
-            else:
-                self.grid.addWidget(box, row, col)
-                col += 1
-                if col >= cols:
-                    col = 0
-                    row += 1
-        if self._spacer is None:
-            self._spacer = QWidget()
-            self._spacer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            self._spacer.setFixedHeight(0)
-        self.grid.removeWidget(self._spacer)
-        self._spacer.hide()
-        if cols == 2 and self.grid.itemAtPosition(0, 1) is None:
-            self.grid.addWidget(
-                self._spacer, 0, 1
-            )  # mantém a 2a coluna (e o espaçamento) com 1 campo só
-            self._spacer.show()
-        self.grid.setColumnStretch(0, 1)
-        self.grid.setColumnStretch(1, 1 if cols == 2 else 0)
-
     def _build_field(self, o: dict) -> QWidget:
+        """Linha da opção: rótulo e ajuda à esquerda, controle (200 a 280 px) à direita."""
         name = o["name"]
         typ = o.get("type", "text")
         label = o.get("label") or name
         box = QWidget()
         box.setObjectName(f"field-{name}")
-        vl = QVBoxLayout(box)
-        vl.setContentsMargins(0, 0, 0, 0)
-        vl.setSpacing(4)
+        box.setMinimumHeight(60)
+        box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        hl = QHBoxLayout(box)
+        hl.setContentsMargins(16, 12, 16, 12)
+        hl.setSpacing(16)
         default = o.get("default")
         hint_text = o.get("help") or o.get("description")
         if typ == "select":
@@ -704,7 +803,7 @@ class ToolScreen(QWidget):
                 if idx >= 0:
                     w.setCurrentIndex(idx)
         elif typ == "checkbox":
-            w = Checkbox(label)
+            w = Switch(label)
             w.setChecked(default is True or default == "true")
         elif typ == "number":
             w = LineField("number")
@@ -728,22 +827,19 @@ class ToolScreen(QWidget):
         if o.get("required") and isinstance(w, LineField):
             w.required = True
         w.setObjectName(f"opt-{name}")
+        if isinstance(w, (LineField, ComboField)):
+            w.setFixedWidth(CONTROL_WIDTH)
         self.inputs[name] = w
-        if typ == "checkbox":
-            vl.addWidget(w, 0, Qt.AlignmentFlag.AlignLeft)
-        else:
-            lbl = TLabel(label, 13, 500, "ink", 19)
-            vl.addWidget(lbl)
-            if typ == "color":
-                vl.addWidget(w, 0, Qt.AlignmentFlag.AlignLeft)
-            else:
-                vl.addWidget(w)
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(0)
+        lbl = TLabel(label, 14, 400, "ink", 20, wrap=True)
+        lbl.setObjectName(f"label-{name}")
+        text.addWidget(lbl)
         if hint_text:
-            hint = TLabel(hint_text, 12, 400, "ink2", 18, wrap=True)
-            if typ == "checkbox":
-                hint.setContentsMargins(24, 0, 0, 0)
-            vl.addWidget(hint)
-        vl.addStretch(1)
+            text.addWidget(TLabel(hint_text, 12, 400, "ink2", 16, wrap=True))
+        hl.addLayout(text, 1)
+        hl.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
         return box
 
     def _build_bar(self) -> None:
@@ -795,8 +891,6 @@ class ToolScreen(QWidget):
         side = 16 if narrow else 32
         self.bar_wrap.box.layout().setContentsMargins(side, 12, side, 12)
         self.error_wrap.box.layout().setContentsMargins(side, 12, side, 0)
-        if self.opts_section is not None:
-            self._place_fields()
 
     # ---- arquivos
 
@@ -1079,16 +1173,10 @@ class ToolScreen(QWidget):
         self.pick.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _result_shell(self, with_name: str | None) -> tuple[QWidget, QVBoxLayout]:
-        wrap = QWidget()
+        wrap = Card()  # o resultado é um cartão; o que há dentro são linhas e botões
         wrap.setObjectName("result-wrap")
-        outer = QVBoxLayout(wrap)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        outer.addWidget(Divider())
-        body = QWidget()
-        body.setObjectName("result")
-        bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 24, 0, 8)
+        bl = QVBoxLayout(wrap)
+        bl.setContentsMargins(21, 21, 21, 21)  # 20 px de respiro mais 1 px da borda
         bl.setSpacing(16)
         head = QWidget()
         hl = QHBoxLayout(head)
@@ -1117,7 +1205,6 @@ class ToolScreen(QWidget):
             texts.addWidget(name)
         hl.addLayout(texts, 1)
         bl.addWidget(head)
-        outer.addWidget(body)
         wrap.body_layout = bl
         wrap.ico_label = ico
         return wrap, bl
@@ -1317,12 +1404,10 @@ class MainWindow(QMainWindow):
         col.addWidget(self.topbar)
 
         self.sidebar = Sidebar(self)
-        self.main_area = QWidget()
-        self.main_area.setObjectName("Main")
-        self.main_area.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.main_area = LayerPanel()
         ml = QVBoxLayout(self.main_area)
-        ml.setContentsMargins(0, 0, 0, 0)
         ml.setSpacing(0)
+        self.main_area.apply_margins()
         self.scroll = OverlayScroll()
         self.scroll.setObjectName("MainScroll")
         ml.addWidget(self.scroll, 1)
@@ -1433,7 +1518,7 @@ class MainWindow(QMainWindow):
         self.current = None
         self.setWindowTitle("LivreConvert")
         self._set_screen(HomeScreen(self, warning))
-        self.sidebar.rebuild()
+        self.sidebar.set_current(None)
 
     def open_tool(self, tool_id: str) -> None:
         tool = self.by_id.get(tool_id)
@@ -1443,7 +1528,7 @@ class MainWindow(QMainWindow):
         self.current = tool_id
         self.setWindowTitle(f"{tool['name']} - LivreConvert")
         self._set_screen(ToolScreen(self, tool))
-        self.sidebar.rebuild()
+        self.sidebar.set_current(tool_id)
 
     # ---- gaveta e modo estreito
 
@@ -1459,6 +1544,8 @@ class MainWindow(QMainWindow):
             if not narrow:
                 self.drawer_open = False
             self.topbar.set_narrow(narrow)
+            self.main_area.set_flat(narrow)
+            self.sidebar.set_drawer(narrow)
             sw = self.screen_widget
             if sw is not None and hasattr(sw, "set_narrow"):
                 sw.set_narrow(narrow)
@@ -1512,6 +1599,18 @@ class MainWindow(QMainWindow):
         self.topbar.theme_btn.set_icon_name(icon_name, label)
         for w in collect_themed(self):
             w.apply_tokens(t)
+        if self.isVisible():
+            self.apply_chrome()
+
+    def apply_chrome(self) -> bool:
+        """Barra de título do Windows 11 na cor da topbar, no modo do tema (só no Windows)."""
+        t = theme.tokens(self.mode)
+        try:
+            return winchrome.apply_window_chrome(
+                int(self.winId()), dark=self.mode == "dark", caption=t["base"], border=t["line"]
+            )
+        except Exception:  # noqa: BLE001 (cosmético: nunca derruba a janela)
+            return False
 
     @Slot()
     def _on_scheme_changed(self, *_args) -> None:
@@ -1531,6 +1630,10 @@ class MainWindow(QMainWindow):
         self.apply_theme()
 
     # ---- eventos de janela
+
+    def showEvent(self, ev) -> None:
+        super().showEvent(ev)
+        self.apply_chrome()  # o HWND só existe de fato depois de mostrar
 
     def closeEvent(self, ev) -> None:
         self._dispose_screen()

@@ -2,6 +2,23 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [Não lançado]
+
+### Alterado
+- **Visual de app do Windows 11 no app de desktop** (só a interface Qt; a web não mudou):
+  - barra de título integrada à topbar (cor, modo escuro e borda pela DWM; sem efeito fora do Windows 11);
+  - camadas `base`, `layer` e `card`: topbar e navegação na base, conteúdo numa camada encaixada com borda
+    e raio 8 no canto superior esquerdo; topbar sem borda inferior;
+  - navegação com itens de 36 px e indicador de 3 × 16 px que desliza até o item atual;
+  - início com um cartão por grupo, linhas de 60 px (ícone, nome, descrição e chevron);
+  - tela da ferramenta com cartões: arquivos, opções (uma linha por opção, com interruptor no lugar da
+    caixa de seleção) e resultado;
+  - controles Fluent: botões de 32 px, campos com borda inferior forte e foco de 2 px na cor de destaque;
+  - barra de rolagem overlay de 2 px que só aparece ao rolar ou passar o mouse;
+  - transições de 120 a 200 ms (hover, indicador, gaveta, interruptor), desligadas junto com os
+    "Efeitos de animação" do Windows.
+- Textos, ícones, fonte, cores de destaque e estado, atalhos e comportamento continuam os mesmos.
+
 ## [0.4.0] — 2026-12-12
 
 ### Alterado
