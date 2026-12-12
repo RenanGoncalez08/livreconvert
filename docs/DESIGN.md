@@ -93,3 +93,19 @@ que aconteceu e o que fazer, sem pedir desculpas. Sem "→" em botões, sem sepa
 ## Movimento
 Só em resposta a ações: transição de 120 ms em hover/seleção e no preenchimento da régua de tamanho.
 `prefers-reduced-motion` desliga tudo.
+
+## Implementação Qt (app de desktop)
+
+O app de desktop é nativo (Qt Widgets via PySide6-Essentials, LGPL), sem HTML. A especificação
+acima vale para as duas interfaces; a implementação Qt segue assim:
+
+- **Cores e tipografia**: os mesmos tokens (claro e escuro) viram QSS em `gui/theme.py`
+  (`stylesheet(mode)`), com a paleta do Qt (`palette(mode)`) espelhando os mesmos valores hex.
+  A fonte é IBM Plex Sans em TTF (`gui/fonts/`), registrada por `gui/fonts.py`; sem ela, cai para a
+  fonte do sistema.
+- **Ícones**: os mesmos Lucide de `gui/icons.py`, renderizados em SVG e pintados com `currentColor`.
+- **Medidas**: barra superior 48 px, lateral 248 px, área de trabalho com no máximo 880 px, janela
+  inicial 1200 × 820 e mínima 800 × 600. Abaixo de 900 px de largura, a lateral vira gaveta.
+- **Estados** (vazio, carregando, erro, sucesso com régua, desabilitado por falta do LibreOffice)
+  e textos são os mesmos da interface web.
+- **Foco e atalhos** seguem o comportamento do Qt (Ctrl+K e "/" para buscar, Tab para navegar).

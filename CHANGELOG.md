@@ -2,6 +2,20 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [Não lançado]
+
+### Alterado
+- **App de desktop nativo**: a interface agora é Qt Widgets (PySide6-Essentials, LGPL), sem HTML e sem
+  servidor local. O visual é o mesmo da 0.3.x (tokens de `docs/DESIGN.md`, IBM Plex Sans, ícones Lucide).
+- `service.run_tool`: camada única de execução de ferramentas, usada pela API e pela interface.
+- `livreconvert-app` aponta para `livreconvert.gui.app:main`. O executável do PyInstaller exclui os
+  módulos Qt não usados (WebEngine, Quick/QML, Qt3D, Multimedia etc.).
+- A interface web (`livreconvert serve` e Docker) continua igual.
+
+### Removido
+- Dependência do pywebview. O `main` de `desktop.py` ficou só como modo legado, usado se o pywebview
+  estiver instalado.
+
 ## [0.3.2]
 
 ### Alterado

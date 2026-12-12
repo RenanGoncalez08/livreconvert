@@ -1,5 +1,5 @@
-"""Ponto de entrada do executável (PyInstaller)."""
-from livreconvert.desktop import main
+"""Ponto de entrada do executável (PyInstaller): interface nativa Qt."""
+from livreconvert.gui.app import main
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

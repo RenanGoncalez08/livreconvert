@@ -1,4 +1,9 @@
-"""App de desktop: API FastAPI local (127.0.0.1) + janela nativa pywebview."""
+"""Utilitários de desktop: ponte de salvamento, servidor local e modo legado pywebview.
+
+O app de desktop padrão é a interface nativa Qt (`livreconvert.gui.app:main`, comando
+`livreconvert-app`). Este módulo mantém o modo legado (`main`, pywebview + API local), usado só
+se o pywebview estiver instalado, e as funções auxiliares com testes de regressão.
+"""
 
 from __future__ import annotations
 
@@ -172,7 +177,13 @@ class Bridge:
 
 
 def main() -> None:
-    import webview
+    """Modo legado: janela pywebview apontando para a API local. Use `livreconvert-app` (Qt)."""
+    try:
+        import webview
+    except ImportError:
+        raise SystemExit(
+            "O modo pywebview não está instalado. Use o comando livreconvert-app (interface Qt)."
+        ) from None
 
     from livreconvert.api.app import create_app
 

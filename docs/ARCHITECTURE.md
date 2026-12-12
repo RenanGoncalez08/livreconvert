@@ -4,7 +4,9 @@
 src/livreconvert/
   core/        # infraestrutura compartilhada (errors, pages, pdfio) — dono: orquestrador
   tools/       # funções puras bytes -> bytes, uma por operação
-  api/         # FastAPI: endpoints HTTP + frontend estático
+  service.py   # camada de execução compartilhada por API e GUI: run_tool(tool_id, files, params)
+  api/         # FastAPI: endpoints HTTP + frontend estático (modo servidor / Docker)
+  gui/         # interface nativa Qt (PySide6): app de desktop
   cli.py       # linha de comando
 tests/
   unit/        # testes das funções de tools/ e core/
@@ -14,8 +16,9 @@ tests/
 
 Stack: Python ≥ 3.10, **pypdf** (BSD), **pikepdf** (MPL-2.0), **pypdfium2** (Apache/BSD) para
 renderizar PDF, **Pillow** para imagens, **reportlab** para desenhar camadas (marca d'água, números),
-**FastAPI** na API, **LibreOffice headless** (opcional) para Office ↔ PDF. Frontend em HTML/CSS/JS
-puro servido pela própria API (sem etapa de build). Tudo roda localmente: nenhum arquivo sai da máquina.
+**FastAPI** na API, **LibreOffice headless** (opcional) para Office ↔ PDF, **PySide6-Essentials**
+(Qt, LGPL) para o app de desktop. Frontend web em HTML/CSS/JS puro servido pela própria API (sem
+etapa de build). Tudo roda localmente: nenhum arquivo sai da máquina.
 
 ## Convenções de todas as funções em `tools/`
 
@@ -134,19 +137,49 @@ desabilitadas se `/api/health` disser `libreoffice: false`). Grupos: `pdf`, `con
 ### `cli.py`
 - `livreconvert merge a.pdf b.pdf -o out.pdf`, `livreconvert compress in.pdf -l high -o out.pdf`, etc.
 
-## Seção 3 — frontend (`api/static/`)
+## Seção 6 — app nativo (`service.py`, `gui/`)
+
+### `service.py` (camada de execução compartilhada, sem Qt e sem HTTP)
+- `run_tool(tool_id: str, files: list[tuple[str, bytes]], params: dict | None = None) -> FileResult | InfoResult`
+  — executa uma ferramenta do catálogo (`api/catalog.py`, pelo `id`, ex. `"pdf-merge"`). Aplica os
+  mesmos padrões, limites (tamanho, quantidade, arquivo vazio), nomes de saída, zip para várias saídas
+  e checagem de LibreOffice das rotas HTTP. Parâmetros aceitam `str` (como o formulário HTTP), `bool`,
+  `int`, `float` ou vazio (padrão). Id desconhecido → `InvalidInputError`; erros sempre são
+  `LivreConvertError`.
+- `FileResult(filename, data, media_type)`: saída pronta para salvar (nome já saneado).
+- `InfoResult(info)`: o mesmo JSON de `/api/pdf/info`.
+- `api/app.py` delega cada rota a `run_tool`; a API e a GUI usam o mesmo caminho de código.
+
+### `gui/` (interface nativa Qt Widgets)
+- `icons.py`: ícones Lucide embutidos (`icon`, `icon_pixmap`), recoloridos via `currentColor`.
+- `fonts.py`: `load_fonts()` registra IBM Plex Sans (TTF em `gui/fonts/`) e devolve o nome da família.
+- `theme.py`: tokens de `docs/DESIGN.md` como QSS (`stylesheet(mode)`) e `palette(mode)`; tema
+  claro/escuro/sistema salvo com QSettings.
+- `widgets.py`: componentes reutilizáveis (zona de soltar, lista de arquivos, campos do formulário, régua de tamanho).
+- `window.py` (`MainWindow`): barra superior, barra lateral de ferramentas, área de trabalho, tela
+  de ferramenta gerada a partir de `build_catalog()` e barra de ações fixa.
+- `worker.py`: executa `service.run_tool` fora da thread da interface (QThreadPool), sem travar a janela.
+- `app.py`: `main()`, ponto de entrada do comando `livreconvert-app` e do executável PyInstaller
+  (`packaging/launcher.py`).
+
+Não há HTTP nem servidor local no app de desktop. A interface web (`api/static/`) continua para
+`livreconvert serve` e Docker.
+
+## Seção 3 — frontend web (`api/static/`)
 Página única: grade de ferramentas → tela da ferramenta (arrastar e soltar, reordenar arquivos,
 opções, botão processar, download). PT-BR, responsivo, modo escuro, sem dependências externas/CDN.
 
-## Seção 3b — app de desktop (`desktop.py`)
-O produto principal é um **aplicativo de desktop**, não um site. `livreconvert-app` (ou o executável
-gerado pelo PyInstaller) sobe a API FastAPI num thread em `127.0.0.1` numa porta livre aleatória e abre
-uma janela nativa com **pywebview** (WebView2 no Windows, WebKit no macOS, GTK/Qt no Linux) apontando para
-ela. Nada é exposto na rede. Downloads passam por uma ponte JS → Python (`window.pywebview.api.save_file`)
-que abre o diálogo nativo "Salvar como"; no navegador comum o frontend continua usando download normal.
+## Seção 3b — app de desktop
+O produto principal é um **aplicativo de desktop**, não um site. Desde a seção 6, `livreconvert-app`
+(ou o executável do PyInstaller) abre a interface nativa Qt de `gui/` (entrada `gui.app:main`), que
+chama `service.run_tool` diretamente. Não há servidor HTTP nem navegador embutido.
+`packaging/livreconvert.spec` inclui as fontes (`gui/fonts`) e o ícone da janela
+(`api/static/icon.png`); os módulos Qt não usados são excluídos. O workflow `release.yml` gera binários
+Windows/macOS/Linux ao criar uma tag `v*`.
+
+`desktop.py` mantém as funções auxiliares (`Bridge`, `start_server`, `sanitize_filename`) e um modo
+legado `main` com pywebview, usado só se o pacote pywebview estiver instalado.
 O modo servidor (`livreconvert serve`, Docker) continua existindo como opção secundária.
-Empacotamento: `packaging/livreconvert.spec` (PyInstaller, inclui `api/static`), workflow
-`release.yml` gera binários Windows/macOS/Linux ao criar uma tag `v*`.
 
 ## Seção 4 — entrega
 Dockerfile (com LibreOffice), docker-compose, GitHub Actions (ruff + pytest), README completo.

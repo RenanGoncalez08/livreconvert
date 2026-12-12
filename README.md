@@ -107,8 +107,12 @@ uv pip install -e ".[dev,desktop]"
 livreconvert-app
 ```
 
-No Linux, o `pywebview` usa GTK ou Qt, que podem exigir pacotes do sistema. Consulte a
-[documentação do pywebview](https://pywebview.flowrl.com/) para a sua distribuição.
+O aplicativo usa a interface nativa Qt (PySide6, LGPL), instalada pelo extra `desktop`. No Linux, o
+Qt precisa de algumas bibliotecas do sistema (Debian/Ubuntu):
+
+```bash
+sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3
+```
 
 ## LibreOffice (opcional)
 
@@ -220,12 +224,14 @@ O projeto tem quatro camadas:
 - **`tools/`**: uma função por operação, todas puras: recebem `bytes` e devolvem `bytes` (ou uma lista
   de `(nome, bytes)` quando geram vários arquivos). Não tocam no disco fora de diretórios temporários
   e não fazem rede.
+- **`service.py`**: a camada que executa uma ferramenta pelo seu `id` (`run_tool`), com as mesmas
+  regras, limites e nomes de saída para a API e para a interface de desktop.
 - **`api/`**: uma API FastAPI com um endpoint `POST` por ferramenta, mais `GET /api/tools`, que
-  entrega o catálogo usado pela interface. O frontend é HTML, CSS e JavaScript puros, sem etapa de
-  build e sem CDN.
-- **`desktop.py`**: sobe a API em `127.0.0.1`, numa porta livre, e abre uma janela nativa com
-  pywebview (WebView2 no Windows, WebKit no macOS, GTK ou Qt no Linux). Nada fica exposto na rede.
-  Os downloads passam por um diálogo nativo "Salvar como".
+  entrega o catálogo. Usada pelo modo servidor (`livreconvert serve` e Docker). O frontend web é HTML,
+  CSS e JavaScript puros, sem etapa de build e sem CDN.
+- **`gui/`**: a interface nativa do app de desktop, em Qt Widgets (PySide6). Não há servidor nem
+  navegador embutido: nada fica exposto na rede, e os arquivos são salvos por um diálogo nativo
+  "Salvar como".
 
 Bibliotecas principais e suas licenças:
 
@@ -237,7 +243,7 @@ Bibliotecas principais e suas licenças:
 | Pillow | Imagens | HPND / MIT-CMU |
 | reportlab | Desenho de marca d'água e numeração | BSD |
 | FastAPI | API HTTP | MIT |
-| pywebview | Janela nativa do aplicativo | BSD |
+| PySide6 (Qt for Python) | Interface nativa do aplicativo | LGPL-3.0 |
 | LibreOffice (opcional) | Conversões Office ↔ PDF | MPL-2.0 (instalado separadamente) |
 
 A arquitetura completa, com contratos de cada função e de cada endpoint, está em
