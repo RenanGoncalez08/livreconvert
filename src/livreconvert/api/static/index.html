@@ -10,22 +10,30 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <a class="skip" href="#main">Pular para o conteúdo</a>
+  <a class="skip" href="#app">Pular para o conteúdo</a>
   <header class="topbar">
-    <a class="brand" href="#/" aria-label="LivreConvert, página inicial">
-      <img src="favicon.svg" alt="" width="34" height="34">
-      <span class="brand-name">Livre<b>Convert</b></span>
+    <button type="button" id="drawer-toggle" class="btn-tools" aria-controls="sidebar" aria-expanded="false">
+      <span id="drawer-icon" aria-hidden="true"></span>Ferramentas
+    </button>
+    <a class="brand" href="#/" aria-label="LivreConvert, início">
+      <img src="favicon.svg" alt="" width="24" height="24">
+      <span class="brand-name">LivreConvert</span>
     </a>
+    <div class="search">
+      <span id="search-icon" class="search-icon" aria-hidden="true"></span>
+      <input type="search" id="q" placeholder="Buscar ferramenta" autocomplete="off" aria-label="Buscar ferramenta" aria-keyshortcuts="Control+K /">
+      <kbd class="kbd" aria-hidden="true">Ctrl K</kbd>
+    </div>
     <button type="button" id="theme-toggle" class="icon-btn" aria-label="Alternar tema"></button>
   </header>
-  <main id="main" tabindex="-1">
-    <noscript><p class="notice">O LivreConvert precisa de JavaScript para funcionar.</p></noscript>
-    <div id="app"></div>
-  </main>
-  <footer class="footer">
-    <p>Open source · MIT · seus arquivos não são armazenados ·
-      <a href="https://github.com/RenanGoncalez08/livreconvert" target="_blank" rel="noopener noreferrer">GitHub</a></p>
-  </footer>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar" aria-label="Ferramentas"></nav>
+    <div id="backdrop" class="backdrop" hidden></div>
+    <main id="main">
+      <noscript><p class="notice">O LivreConvert precisa de JavaScript para funcionar.</p></noscript>
+      <div id="app"></div>
+    </main>
+  </div>
   <div id="live" class="sr-only" role="status" aria-live="polite"></div>
   <script type="module" src="app.js"></script>
 </body>

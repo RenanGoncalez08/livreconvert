@@ -2,6 +2,16 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [0.3.0]
+
+### Alterado
+- **Visual novo**, com cara de utilitário de desktop (especificação em `docs/DESIGN.md`):
+  - barra lateral com todas as ferramentas, busca no topo (Ctrl+K) e área de trabalho com barra de ações fixa;
+  - tela inicial em lista agrupada, no lugar da grade de cards;
+  - paleta neutra com azul-petróleo como cor de ação, cantos de 4–8 px e ícones Lucide;
+  - resultado com régua de tamanho (antes, depois e % de redução);
+  - tema claro, escuro ou do sistema; menu lateral em gaveta em telas estreitas.
+
 ## [0.2.0]
 
 ### Melhorado
