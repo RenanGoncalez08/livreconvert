@@ -2,7 +2,7 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
-## [Não lançado]
+## [0.5.0] — 2026-12-12
 
 ### Alterado
 - **Visual de app do Windows 11 no app de desktop** (só a interface Qt; a web não mudou):
@@ -18,6 +18,11 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
   - transições de 120 a 200 ms (hover, indicador, gaveta, interruptor), desligadas junto com os
     "Efeitos de animação" do Windows.
 - Textos, ícones, fonte, cores de destaque e estado, atalhos e comportamento continuam os mesmos.
+
+### Corrigido
+- A janela abre do tamanho da área útil da tela, centralizada, e lembra posição, tamanho e maximizado (bug 109).
+- Abertura mais rápida: a tela inicial criava 22 janelas nativas temporárias (bug 110).
+- Ícone do `.ico` legível em tamanhos pequenos (bug 111) e logo na barra de tarefas em vez de um ícone genérico (bug 112).
 
 ## [0.4.0] — 2026-12-12
 
