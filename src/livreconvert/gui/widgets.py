@@ -1294,7 +1294,8 @@ class ToolRow(QAbstractButton):
         self.chevron_lbl = QLabel()
         self.chevron_lbl.setFixedSize(16, 16)
         self.chevron_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.chevron_lbl.setVisible(not disabled)
+        if disabled:  # setVisible(True) sem pai abriria uma janela de topo por linha (~25 ms cada)
+            self.chevron_lbl.hide()
         for w in (self.name_lbl, self.desc_lbl):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row = QHBoxLayout(self)

@@ -95,7 +95,10 @@ def main(argv: list[str] | None = None) -> int:
     from .window import MainWindow
 
     window = MainWindow()
-    window.show()
+    if window.place_window():
+        window.showMaximized()
+    else:
+        window.show()
     code = app.exec()
     if shutdown_pool():  # tarefa longa (ex.: compressão) ainda rodando: não segurar o encerramento
         import os

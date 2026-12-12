@@ -11,7 +11,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QEasingCurve, QRectF, QSettings, QSize, Qt, QUrl, QVariantAnimation, Slot
+from PySide6.QtCore import (
+    QByteArray,
+    QEasingCurve,
+    QRect,
+    QRectF,
+    QSettings,
+    QSize,
+    Qt,
+    QUrl,
+    QVariantAnimation,
+    Slot,
+)
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
@@ -1367,6 +1378,32 @@ class ToolScreen(QWidget):
 # ---------------------------------------------------------------- janela
 
 
+DEFAULT_SIZE = QSize(1200, 820)
+MIN_SIZE = QSize(800, 600)
+SCREEN_FRACTION = 0.92  # a janela nunca passa de 92% da área útil da tela
+
+
+def initial_geometry(available: QRect) -> QRect:
+    """Geometria inicial: 1200x820 limitado a 92% da área útil, centralizada nela.
+
+    O mínimo da janela (800x600) vence em telas minúsculas.
+    """
+    w = max(MIN_SIZE.width(), min(DEFAULT_SIZE.width(), int(available.width() * SCREEN_FRACTION)))
+    h = max(MIN_SIZE.height(), min(DEFAULT_SIZE.height(), int(available.height() * SCREEN_FRACTION)))
+    rect = QRect(0, 0, w, h)
+    rect.moveCenter(available.center())
+    return rect
+
+
+def geometry_is_visible(frame: QRect, screens: list[QRect]) -> bool:
+    """A geometria salva só vale se uma boa parte dela (barra de título incluída) cai em alguma tela."""
+    for area in screens:
+        inter = frame.intersected(area)
+        if inter.width() >= 120 and inter.height() >= 60:
+            return True
+    return False
+
+
 class MainWindow(QMainWindow):
     """Janela principal do LivreConvert."""
 
@@ -1377,8 +1414,8 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
         self.setWindowTitle("LivreConvert")
-        self.resize(1200, 820)
-        self.setMinimumSize(800, 600)
+        self.resize(DEFAULT_SIZE)
+        self.setMinimumSize(MIN_SIZE)
         self.settings = settings or QSettings("LivreConvert", "LivreConvert")
         if libreoffice is None:
             from ..tools.office import libreoffice_available
@@ -1636,11 +1673,46 @@ class MainWindow(QMainWindow):
         self.apply_chrome()  # o HWND só existe de fato depois de mostrar
 
     def closeEvent(self, ev) -> None:
+        self.save_window_state()
         self._dispose_screen()
         super().closeEvent(ev)
 
+    # ---- posição e tamanho da janela
+
+    def _target_screen(self):
+        from PySide6.QtGui import QCursor
+
+        return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+
+    def place_window(self) -> bool:
+        """Posiciona antes de mostrar: restaura a geometria salva ou centraliza o padrão.
+
+        Devolve True se a janela deve abrir maximizada.
+        """
+        screens = [s.availableGeometry() for s in QGuiApplication.screens()]
+        data = self.settings.value("window/geometry", None)
+        if isinstance(data, QByteArray) and not data.isEmpty() and self.restoreGeometry(data):
+            frame = self.frameGeometry()
+            fits = all(
+                frame.width() <= a.width() + 2 and frame.height() <= a.height() + 2
+                for a in screens
+                if a.intersects(frame)
+            )
+            if geometry_is_visible(frame, screens) and (fits or self.isMaximized()):
+                return bool(self.settings.value("window/maximized", False, bool))
+        screen = self._target_screen()
+        if screen is not None:
+            self.setGeometry(initial_geometry(screen.availableGeometry()))
+        return False
+
+    def save_window_state(self) -> None:
+        if not self.isVisible():
+            return
+        self.settings.setValue("window/geometry", self.saveGeometry())
+        self.settings.setValue("window/maximized", self.isMaximized())
+
     def sizeHint(self) -> QSize:
-        return QSize(1200, 820)
+        return QSize(DEFAULT_SIZE)
 
 
 __all__ = ["HomeScreen", "MainWindow", "PickedFile", "ToolScreen"]
